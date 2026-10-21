@@ -246,7 +246,11 @@ function baueGesamtliste(historie, sales, hotelCharges) {
   const hcById = new Map(hotelCharges.map((h) => [h.id, h]));
   const rows = historie.map((h) => {
     const hc = h.hotel_charge_id ? hcById.get(h.hotel_charge_id) : null;
-    const preis = Math.round(Number(h.jumlah_pembayaran || (hc ? Number(hc.amount_k) * 1000 : 0) || h.betrag || 0));
+    // Bei Zahlungen aus dem Kassenterminal gilt immer der Terminalbetrag (Brutto). Die Felder aus dem
+    // Abgleich (jumlah_pembayaran/betrag) werden nur ohne Terminal-Verknüpfung (Altdaten) verwendet.
+    const preis = hc
+      ? Math.round(Number(hc.amount_k) * 1000)
+      : Math.round(Number(h.jumlah_pembayaran || h.betrag || 0));
     const karte = istKarte(h.zahlungsart);
     return {
       key: `k-${h.id}`,
