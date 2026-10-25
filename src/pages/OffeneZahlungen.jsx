@@ -22,6 +22,10 @@ export default function OffeneZahlungen() {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('offen');
   const [busy, setBusy] = useState(null);
+  const [konten, setKonten] = useState([]);
+  const [editId, setEditId] = useState(null);
+  const [editKonto, setEditKonto] = useState('');
+  const [editHinweis, setEditHinweis] = useState('');
 
   async function load() {
     setLoading(true);
@@ -35,7 +39,28 @@ export default function OffeneZahlungen() {
     setLoading(false);
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    supabase.from('kontenplan').select('code,name').order('code').then(({ data }) => setKonten(data || []));
+  }, []);
+
+  function bearbeiten(r) {
+    setEditId(r.id);
+    setEditKonto(r.konto_vorschlag || '');
+    setEditHinweis(r.hinweis || '');
+  }
+
+  async function speichern(r) {
+    setBusy(r.id);
+    const { error } = await supabase
+      .from('offene_zahlungen')
+      .update({ konto_vorschlag: editKonto || null, hinweis: editHinweis.trim() || null })
+      .eq('id', r.id);
+    if (error) setError(error.message);
+    else setEditId(null);
+    setBusy(null);
+    load();
+  }
 
   async function bestaetigen(r) {
     setBusy(r.id);
@@ -112,16 +137,35 @@ export default function OffeneZahlungen() {
             </tr>
           </thead>
           <tbody>
-            {visible.map((r) => (
-              <tr key={r.id}>
+            {visible.map((r) => {
+              const edit = editId === r.id;
+              const kontoName = konten.find((k) => k.code === r.konto_vorschlag)?.name;
+              return (
+              <tr key={r.id} style={edit ? { background: 'rgba(0,0,0,0.03)' } : undefined}>
                 <td style={{ whiteSpace: 'nowrap' }}>{formatDatum(r.eingang)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{r.beleg_datum || '—'}</td>
                 <td>{r.empfaenger}</td>
                 <td style={{ maxWidth: 280 }}>{r.beschreibung}</td>
                 <td style={{ textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 600 }}>{fmt(r.betrag)}</td>
-                <td>{r.konto_vorschlag || '—'}</td>
+                <td style={{ minWidth: edit ? 200 : undefined }}>
+                  {edit ? (
+                    <select value={editKonto} onChange={(e) => setEditKonto(e.target.value)} style={{ fontSize: 12, maxWidth: 220 }}>
+                      <option value="">— offen —</option>
+                      {editKonto && !konten.some((k) => k.code === editKonto) && <option value={editKonto}>{editKonto}</option>}
+                      {konten.map((k) => <option key={k.code} value={k.code}>{k.code} {k.name}</option>)}
+                    </select>
+                  ) : r.konto_vorschlag ? (
+                    <span title={kontoName || ''}>{r.konto_vorschlag}</span>
+                  ) : (
+                    <span style={{ color: 'var(--color-warning)', fontWeight: 600 }}>offen</span>
+                  )}
+                </td>
                 <td>{r.drive_url ? <a href={r.drive_url} target="_blank" rel="noreferrer">📄 ansehen</a> : '—'}</td>
-                <td style={{ fontSize: 11, color: 'var(--color-muted)', maxWidth: 240 }}>{r.hinweis || ''}</td>
+                <td style={{ fontSize: 11, color: 'var(--color-muted)', maxWidth: 260, minWidth: edit ? 260 : undefined }}>
+                  {edit ? (
+                    <textarea value={editHinweis} onChange={(e) => setEditHinweis(e.target.value)} rows={4} style={{ width: '100%', fontSize: 12 }} />
+                  ) : (r.hinweis || '')}
+                </td>
                 <td style={{ color: STATUS[r.status]?.color, fontWeight: 600, fontSize: 11.5 }}>
                   {STATUS[r.status]?.label || r.status}
                   {r.bestaetigt_am && (
@@ -132,15 +176,28 @@ export default function OffeneZahlungen() {
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>{r.ueberweisung_datum ? formatDatum(r.ueberweisung_datum) : '—'}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
+                  {edit ? (
+                    <>
+                      <button disabled={busy === r.id} onClick={() => speichern(r)} style={styles.btnPay}>Speichern</button>{' '}
+                      <button onClick={() => setEditId(null)} style={styles.btnUndo}>Abbrechen</button>
+                    </>
+                  ) : (
+                    <>
+                  {r.status !== 'abgebrochen' && (
+                    <button onClick={() => bearbeiten(r)} style={styles.btnUndo} title="Konto und Hinweis bearbeiten">✎</button>
+                  )}{' '}
                   {r.status === 'offen' && (
                     <button disabled={busy === r.id} onClick={() => bestaetigen(r)} style={styles.btnPay}>✔ Bezahlt</button>
                   )}
                   {r.status === 'bestaetigt' && (
                     <button disabled={busy === r.id} onClick={() => zuruecknehmen(r)} style={styles.btnUndo}>↺ Zurück</button>
                   )}
+                    </>
+                  )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
             {visible.length === 0 && (
               <tr><td colSpan={11} style={{ textAlign: 'center', color: 'var(--color-muted)' }}>Keine Einträge in dieser Ansicht.</td></tr>
             )}
@@ -151,6 +208,7 @@ export default function OffeneZahlungen() {
         Quelle: Drive-Ordner „Bills 2026 / Payment“. Nach „✔ Bezahlt“ wird der Beleg in den Ordner „Bank“ verschoben;
         sobald die Überweisung im Kontoauszug steht, wird das Überweisungsdatum eingetragen und die Zeile auf „Erledigt“ gesetzt.
         Wird eine offene Datei aus „Payment“ herausgenommen, gilt der Vorgang als abgebrochen.
+        Mit ✎ lassen sich Konto und Hinweis ändern; beides wird bei der Buchung ins Bankbuch übernommen.
       </p>
     </div>
   );
