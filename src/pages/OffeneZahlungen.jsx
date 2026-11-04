@@ -26,6 +26,8 @@ export default function OffeneZahlungen() {
   const [editId, setEditId] = useState(null);
   const [editKonto, setEditKonto] = useState('');
   const [editHinweis, setEditHinweis] = useState('');
+  const [offen, setOffen] = useState(() => new Set()); // Zeilen mit ausgeklapptem Text
+  const umschalten = (id) => setOffen((alt) => { const n = new Set(alt); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   async function load() {
     setLoading(true);
@@ -145,7 +147,9 @@ export default function OffeneZahlungen() {
                 <td style={{ whiteSpace: 'nowrap' }}>{formatDatum(r.eingang)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{r.beleg_datum || '—'}</td>
                 <td>{r.empfaenger}</td>
-                <td style={{ maxWidth: 280 }}>{r.beschreibung}</td>
+                <td style={{ maxWidth: 280 }}>
+                  <div onClick={() => umschalten(r.id)} title={offen.has(r.id) ? '' : r.beschreibung} style={offen.has(r.id) ? styles.lang : styles.kurz}>{r.beschreibung}</div>
+                </td>
                 <td style={{ textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 600 }}>{fmt(r.betrag)}</td>
                 <td style={{ minWidth: edit ? 200 : undefined }}>
                   {edit ? (
@@ -164,7 +168,9 @@ export default function OffeneZahlungen() {
                 <td style={{ fontSize: 11, color: 'var(--color-muted)', maxWidth: 260, minWidth: edit ? 260 : undefined }}>
                   {edit ? (
                     <textarea value={editHinweis} onChange={(e) => setEditHinweis(e.target.value)} rows={4} style={{ width: '100%', fontSize: 12 }} />
-                  ) : (r.hinweis || '')}
+                  ) : r.hinweis ? (
+                    <div onClick={() => umschalten(r.id)} title={offen.has(r.id) ? 'Zuklappen' : r.hinweis} style={offen.has(r.id) ? styles.lang : styles.kurz}>{r.hinweis}</div>
+                  ) : ''}
                 </td>
                 <td style={{ color: STATUS[r.status]?.color, fontWeight: 600, fontSize: 11.5 }}>
                   {STATUS[r.status]?.label || r.status}
@@ -209,6 +215,7 @@ export default function OffeneZahlungen() {
         sobald die Überweisung im Kontoauszug steht, wird das Überweisungsdatum eingetragen und die Zeile auf „Erledigt“ gesetzt.
         Wird eine offene Datei aus „Payment“ herausgenommen, gilt der Vorgang als abgebrochen.
         Mit ✎ lassen sich Konto und Hinweis ändern; beides wird bei der Buchung ins Bankbuch übernommen.
+        Lange Texte sind auf zwei Zeilen gekürzt — Klick auf den Text klappt ihn aus und wieder zu.
       </p>
     </div>
   );
@@ -219,5 +226,7 @@ const styles = {
   kpiLabel: { fontSize: 11.5, color: 'var(--color-muted)' },
   kpiValue: { fontSize: 18, fontWeight: 700, color: 'var(--color-text)' },
   btnPay: { padding: '5px 10px', borderRadius: 6, border: 'none', background: 'var(--color-success)', color: 'white', fontSize: 12, cursor: 'pointer' },
+  kurz: { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', cursor: 'pointer' },
+  lang: { cursor: 'pointer' },
   btnUndo: { padding: '5px 10px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'white', fontSize: 12, cursor: 'pointer' },
 };
