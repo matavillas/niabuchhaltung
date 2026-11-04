@@ -14,6 +14,7 @@ export default function PetitCashAdit() {
   const [draft, setDraft] = useState(null);
   const [newUrl, setNewUrl] = useState('');
   const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false); // verhindert Doppelklick-Doppelbuchungen
   const [neu, setNeu] = useState({ datum: '', beschreibung: '', konto: '', einnahme: 0, ausgabe: 0 });
 
   async function load() {
@@ -72,16 +73,30 @@ export default function PetitCashAdit() {
   }
 
   async function saveEdit() {
+    if (saving) return;
+    setSaving(true);
     const { id, beschreibung, konto, einnahme, ausgabe, status, notiz, drive_urls } = draft;
     const { error } = await supabase.from('petit_cash_adit').update({
       beschreibung, konto, einnahme: Number(einnahme) || 0, ausgabe: Number(ausgabe) || 0, status, notiz, drive_urls,
     }).eq('id', id);
     if (error) setError(error.message);
     else { await saldenNeuBerechnen(); setEditingId(null); setDraft(null); load(); }
+    setSaving(false);
+  }
+
+  async function deleteEntry() {
+    if (saving || !draft) return;
+    if (!window.confirm(`Eintrag wirklich löschen?\n${formatDatum(draft.datum)} — ${draft.beschreibung}`)) return;
+    setSaving(true);
+    const { error } = await supabase.from('petit_cash_adit').delete().eq('id', draft.id);
+    if (error) setError(error.message);
+    else { await saldenNeuBerechnen(); setEditingId(null); setDraft(null); load(); }
+    setSaving(false);
   }
 
   async function addEntry() {
-    if (!neu.datum || !neu.beschreibung) return;
+    if (saving || !neu.datum || !neu.beschreibung) return;
+    setSaving(true);
     const einnahme = Number(neu.einnahme) || 0;
     const ausgabe = Number(neu.ausgabe) || 0;
     const saldo = currentSaldo + einnahme - ausgabe;
@@ -91,6 +106,7 @@ export default function PetitCashAdit() {
     });
     if (error) setError(error.message);
     else { await saldenNeuBerechnen(); setNeu({ datum: '', beschreibung: '', konto: '', einnahme: 0, ausgabe: 0 }); setAdding(false); load(); }
+    setSaving(false);
   }
 
   if (loading) return <div>Lade Petit Cash Manager…</div>;
@@ -129,7 +145,7 @@ export default function PetitCashAdit() {
             <input type="number" value={neu.ausgabe} onChange={(e) => setNeu({ ...neu, ausgabe: e.target.value })} style={{ width: 140 }} />
           </div>
           <div style={{ marginTop: 12 }}>
-            <button onClick={addEntry} style={btnPrimary}>Anlegen</button>{' '}
+            <button onClick={addEntry} disabled={saving} style={btnPrimary}>{saving ? 'Speichert…' : 'Anlegen'}</button>{' '}
             <button onClick={() => setAdding(false)} style={btnGhost}>Abbrechen</button>
           </div>
         </div>
@@ -174,8 +190,9 @@ export default function PetitCashAdit() {
             </div>
           </div>
           <div style={{ marginTop: 12 }}>
-            <button onClick={saveEdit} style={btnPrimary}>Speichern</button>{' '}
+            <button onClick={saveEdit} disabled={saving} style={btnPrimary}>{saving ? 'Speichert…' : 'Speichern'}</button>{' '}
             <button onClick={() => { setEditingId(null); setDraft(null); }} style={btnGhost}>Abbrechen</button>
+            <button onClick={deleteEntry} disabled={saving} style={{ ...btnGhost, color: 'var(--color-danger)', borderColor: 'var(--color-danger)', float: 'right' }}>Löschen</button>
           </div>
         </div>
       )}
