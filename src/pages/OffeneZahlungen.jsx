@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { formatDatum } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
+import { kontoLabel } from '../lib/kontoLabel';
 
 // Offene Zahlungen = Rechnungen/Notas aus dem Drive-Ordner "Bills 2026 / Payment".
 // Ablauf: offen → (Button "Bezahlt") bestaetigt → (Claude: Beleg in Ordner "Bank" verschoben,
@@ -41,7 +42,7 @@ export default function OffeneZahlungen() {
 
   useEffect(() => {
     load();
-    supabase.from('kontenplan').select('code,name').order('code').then(({ data }) => setKonten(data || []));
+    supabase.from('kontenplan').select('code,name,name_de').order('code').then(({ data }) => setKonten(data || []));
   }, []);
 
   function bearbeiten(r) {
@@ -139,7 +140,7 @@ export default function OffeneZahlungen() {
           <tbody>
             {visible.map((r) => {
               const edit = editId === r.id;
-              const kontoName = konten.find((k) => k.code === r.konto_vorschlag)?.name;
+              const kontoName = kontoLabel(konten.find((k) => k.code === r.konto_vorschlag));
               return (
               <tr key={r.id} style={edit ? { background: 'rgba(0,0,0,0.03)' } : undefined}>
                 <td style={{ whiteSpace: 'nowrap' }}>{formatDatum(r.eingang)}</td>
@@ -152,7 +153,7 @@ export default function OffeneZahlungen() {
                     <select value={editKonto} onChange={(e) => setEditKonto(e.target.value)} style={{ fontSize: 12, maxWidth: 220 }}>
                       <option value="">— offen —</option>
                       {editKonto && !konten.some((k) => k.code === editKonto) && <option value={editKonto}>{editKonto}</option>}
-                      {konten.map((k) => <option key={k.code} value={k.code}>{k.code} {k.name}</option>)}
+                      {konten.map((k) => <option key={k.code} value={k.code}>{k.code} {kontoLabel(k)}</option>)}
                     </select>
                   ) : r.konto_vorschlag ? (
                     <span title={kontoName || ''}>{r.konto_vorschlag}</span>

@@ -3,6 +3,7 @@ import { useAnsicht, useScrollMerken } from '../lib/ansicht';
 import Summenfeld from '../components/Summenfeld';
 import { supabase } from '../lib/supabaseClient';
 import { formatDatum } from '../lib/format';
+import { kontoLabel } from '../lib/kontoLabel';
 
 const ACCOUNTS = ['666', '415', '386', '783', 'CIMB', '303', 'WISE-RK'];
 const YEAR_OPTIONS = [
@@ -264,7 +265,7 @@ export default function Bankbuch() {
             <label>Konto (Kontenplan)</label>
             <select value={draft.konto_neu || ''} onChange={(e) => setDraft({ ...draft, konto_neu: e.target.value })} style={{ width: 320 }}>
               <option value="???">??? (ungeklärt)</option>
-              {konten.map((k) => <option key={k.code} value={k.code}>{k.code} — {k.name}</option>)}
+              {konten.map((k) => <option key={k.code} value={k.code}>{k.code} — {kontoLabel(k)}</option>)}
             </select>
             <label>Status</label>
             <select value={draft.status || ''} onChange={(e) => setDraft({ ...draft, status: e.target.value })} style={{ width: 100 }}>

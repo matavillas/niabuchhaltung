@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { kontoLabel } from '../lib/kontoLabel';
 
 export default function Kontenplan() {
   const [rows, setRows] = useState([]);
@@ -48,7 +49,7 @@ export default function Kontenplan() {
   }
 
   const visible = rows.filter((r) =>
-    !search || r.code.includes(search) || r.name.toLowerCase().includes(search.toLowerCase())
+    !search || r.code.includes(search) || (r.name + ' ' + (r.name_de || '')).toLowerCase().includes(search.toLowerCase())
   );
 
   if (loading) return <div>Lade Kontenplan…</div>;
@@ -89,7 +90,7 @@ export default function Kontenplan() {
                 <td>
                   {editingCode === r.code
                     ? <input value={draftName} onChange={(e) => setDraftName(e.target.value)} style={{ width: '100%' }} autoFocus />
-                    : r.name}
+                    : kontoLabel(r)}
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   {editingCode === r.code ? (

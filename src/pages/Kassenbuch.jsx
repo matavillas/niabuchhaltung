@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabaseClient';
 import { formatDatum } from '../lib/format';
 import { useAnsicht, useScrollMerken } from '../lib/ansicht';
 import Summenfeld from '../components/Summenfeld';
+import { kontoLabel } from '../lib/kontoLabel';
 
 const YEAR_OPTIONS = [
   { value: '2026', label: '2026' },
@@ -235,7 +236,7 @@ export default function Kassenbuch({ table = 'kassenbuch', title = 'Kassenbuch',
             <Field label="Konto" w={250}>
               <select value={draft.konto || ''} onChange={(e) => setDraft({ ...draft, konto: e.target.value })} style={inp}>
                 <option value="???">??? (ungeklärt)</option>
-                {konten.map((k) => <option key={k.code} value={k.code}>{k.code} — {k.name}</option>)}
+                {konten.map((k) => <option key={k.code} value={k.code}>{k.code} — {kontoLabel(k)}</option>)}
               </select>
             </Field>
           </div>

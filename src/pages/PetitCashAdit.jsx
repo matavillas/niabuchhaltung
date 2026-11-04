@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { formatDatum } from '../lib/format';
 import { nachSaldoKette } from '../lib/saldoKette';
+import { kontoLabel } from '../lib/kontoLabel';
 
 const STATUSES = ['⚠️', '✅', '✔️', '📷'];
 
@@ -121,7 +122,7 @@ export default function PetitCashAdit() {
             <label>Konto</label>
             <select value={neu.konto} onChange={(e) => setNeu({ ...neu, konto: e.target.value })}>
               <option value="">??? (ungeklärt)</option>
-              {konten.map((k) => <option key={k.code} value={k.code}>{k.code} — {k.name}</option>)}
+              {konten.map((k) => <option key={k.code} value={k.code}>{k.code} — {kontoLabel(k)}</option>)}
             </select>
             <label>Einnahme</label>
             <input type="number" value={neu.einnahme} onChange={(e) => setNeu({ ...neu, einnahme: e.target.value })} style={{ width: 140 }} />
@@ -144,7 +145,7 @@ export default function PetitCashAdit() {
             <label>Konto</label>
             <select value={draft.konto || ''} onChange={(e) => setDraft({ ...draft, konto: e.target.value })} style={{ width: 320 }}>
               <option value="???">??? (ungeklärt)</option>
-              {konten.map((k) => <option key={k.code} value={k.code}>{k.code} — {k.name}</option>)}
+              {konten.map((k) => <option key={k.code} value={k.code}>{k.code} — {kontoLabel(k)}</option>)}
             </select>
             <label>Einnahme</label>
             <input type="number" value={draft.einnahme || 0} onChange={(e) => setDraft({ ...draft, einnahme: e.target.value })} style={{ width: 140 }} />
