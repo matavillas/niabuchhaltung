@@ -30,20 +30,6 @@ export default function BerichtLilo() {
     return () => { aktiv = false; };
   }, [jahr, monat]);
 
-  const text = bericht ? `Laporan bulanan PT Nusantara Indonesia Asri – ${MONATE[monat - 1]} ${jahr}: Pembukuan (Kas, Kas Kecil, Bank), Payroll, Income Hotel, Income Bar.` : '';
-  const alleDateien = bericht ? bericht.files : [];
-  const kannTeilen = typeof navigator !== 'undefined' && navigator.canShare && bericht && navigator.canShare({ files: alleDateien });
-
-  async function teilen() {
-    setError(''); setMsg('');
-    try {
-      await navigator.share({ files: alleDateien, title: `Laporan ${MONATE[monat - 1]} ${jahr}`, text });
-      setMsg('Geteilt.');
-    } catch (e) {
-      if (e.name !== 'AbortError') setError(`Teilen nicht möglich: ${e.message}`);
-    }
-  }
-
   function herunterladen() {
     bericht.files.forEach((f, i) => {
       setTimeout(() => {
@@ -106,17 +92,10 @@ export default function BerichtLilo() {
           )}
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            {kannTeilen && (
-              <button onClick={teilen} style={{ ...btn, background: '#25D366', borderColor: '#25D366', fontSize: 15, padding: '12px 22px' }}>
-                Per WhatsApp an Lilo senden
-              </button>
-            )}
-            <button onClick={herunterladen} style={{ ...btn, background: 'white', color: 'var(--color-text)' }}>Berichte herunterladen</button>
+            <button onClick={herunterladen} style={{ ...btn, background: 'var(--color-primary)', borderColor: 'var(--color-primary)', fontSize: 15, padding: '12px 22px' }}>Berichte herunterladen</button>
           </div>
           <p style={{ fontSize: 11.5, color: 'var(--color-muted)', marginTop: 10 }}>
-            {kannTeilen
-              ? 'Der Knopf öffnet das Teilen-Menü: WhatsApp wählen, dann Lilo. Alle Dateien werden zusammen gesendet.'
-              : 'Dieses Gerät/dieser Browser kann keine Dateien direkt teilen. Am Handy (Chrome/Safari) erscheint hier der WhatsApp-Knopf. Alternativ: Dateien herunterladen und in WhatsApp anhängen.'}
+            Lädt alle vier Dateien in den Download-Ordner. Danach in WhatsApp den Chat mit Lilo öffnen und die Dateien anhängen.
           </p>
         </>
       )}
