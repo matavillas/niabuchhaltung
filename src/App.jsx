@@ -10,6 +10,7 @@ import Orders from './pages/Orders';
 import Kontenplan from './pages/Kontenplan';
 import PetitCashAdit from './pages/PetitCashAdit';
 import KassenbuchSakti from './pages/KassenbuchSakti';
+import KasseSerangan from './pages/KasseSerangan';
 import TerminalLog from './pages/TerminalLog';
 import RmsTerminals from './pages/RmsTerminals';
 import AccountingLog from './pages/AccountingLog';
@@ -21,6 +22,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Übersicht', end: true },
   { to: '/kassenbuch', label: 'Kassenbuch' },
   { to: '/petit-cash-adit', label: 'Petit Cash Manager' },
+  { to: '/kasse-serangan', label: 'Kasse Serangan' },
   { to: '/kassenbuch-sakti', label: 'Kassenbuch Sakti' },
   { to: '/bankbuch', label: 'Bankbuch' },
   { to: '/offene-zahlungen', label: 'Offene Zahlungen' },
@@ -72,6 +74,7 @@ function Shell() {
           <Route path="/" element={<Overview />} />
           <Route path="/kassenbuch" element={<Kassenbuch />} />
           <Route path="/petit-cash-adit" element={<PetitCashAdit />} />
+          <Route path="/kasse-serangan" element={<KasseSerangan />} />
           <Route path="/kassenbuch-sakti" element={<KassenbuchSakti />} />
           <Route path="/bankbuch" element={<Bankbuch />} />
           <Route path="/offene-zahlungen" element={<OffeneZahlungen />} />

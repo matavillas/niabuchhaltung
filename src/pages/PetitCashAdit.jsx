@@ -5,7 +5,14 @@ import { nachSaldoKette } from '../lib/saldoKette';
 
 const STATUSES = ['⚠️', '✅', '✔️', '📷'];
 
-export default function PetitCashAdit() {
+// Wird auch für die Kasse Projekt Serangan verwendet (andere Tabelle, gleicher Aufbau).
+export default function PetitCashAdit({
+  tabelle = 'petit_cash_adit',
+  titel = 'Petit Cash Manager',
+  hinweis = 'Eigenständiges Kassenkonto, getrennt vom Hauptkassenbuch. Nur Zahlungen, die der Manager tatsächlich selbst leistet, laufen hier durch.',
+  ordnerUrl = 'https://drive.google.com/drive/folders/153obLPJrMTLBN9IUlpN7EqWKWtFvNVWR',
+  ordnerLabel = 'Petit-Cash-Ordner öffnen',
+} = {}) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -20,13 +27,13 @@ export default function PetitCashAdit() {
   async function load() {
     setLoading(true);
     setError('');
-    const { data, error } = await supabase.from('petit_cash_adit').select('*').order('datum', { ascending: true });
+    const { data, error } = await supabase.from(tabelle).select('*').order('datum', { ascending: true });
     if (error) setError(error.message);
     else setRows(nachSaldoKette(data || []).reverse()); // neueste zuerst, wie in den anderen Kassenbüchern
     setLoading(false);
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [tabelle]);
   useEffect(() => {
     supabase.from('kontenplan').select('*').order('code').then(({ data }) => setKonten(data || []));
   }, []);
@@ -53,7 +60,7 @@ export default function PetitCashAdit() {
   // Laufenden Saldo aller Zeilen neu berechnen (Datum, je Tag Einnahmen vor Ausgaben, dann Erfassungszeit)
   // und nur geänderte Zeilen zurückschreiben. Nötig nach jeder Änderung von Betrag oder Datum.
   async function saldenNeuBerechnen() {
-    const { data, error } = await supabase.from('petit_cash_adit').select('id,datum,einnahme,ausgabe,saldo,created_at');
+    const { data, error } = await supabase.from(tabelle).select('id,datum,einnahme,ausgabe,saldo,created_at');
     if (error) { setError(error.message); return; }
     const sorted = [...(data || [])].sort((a, b) => {
       if (a.datum !== b.datum) return a.datum < b.datum ? -1 : 1;
@@ -66,7 +73,7 @@ export default function PetitCashAdit() {
     for (const r of sorted) {
       lauf += Number(r.einnahme || 0) - Number(r.ausgabe || 0);
       if (Math.abs(Number(r.saldo || 0) - lauf) >= 0.5) {
-        const { error: e } = await supabase.from('petit_cash_adit').update({ saldo: lauf }).eq('id', r.id);
+        const { error: e } = await supabase.from(tabelle).update({ saldo: lauf }).eq('id', r.id);
         if (e) { setError(e.message); return; }
       }
     }
@@ -76,7 +83,7 @@ export default function PetitCashAdit() {
     if (saving) return;
     setSaving(true);
     const { id, beschreibung, konto, einnahme, ausgabe, status, notiz, drive_urls } = draft;
-    const { error } = await supabase.from('petit_cash_adit').update({
+    const { error } = await supabase.from(tabelle).update({
       beschreibung, konto, einnahme: Number(einnahme) || 0, ausgabe: Number(ausgabe) || 0, status, notiz, drive_urls,
     }).eq('id', id);
     if (error) setError(error.message);
@@ -88,7 +95,7 @@ export default function PetitCashAdit() {
     if (saving || !draft) return;
     if (!window.confirm(`Eintrag wirklich löschen?\n${formatDatum(draft.datum)} — ${draft.beschreibung}`)) return;
     setSaving(true);
-    const { error } = await supabase.from('petit_cash_adit').delete().eq('id', draft.id);
+    const { error } = await supabase.from(tabelle).delete().eq('id', draft.id);
     if (error) setError(error.message);
     else { await saldenNeuBerechnen(); setEditingId(null); setDraft(null); load(); }
     setSaving(false);
@@ -100,7 +107,7 @@ export default function PetitCashAdit() {
     const einnahme = Number(neu.einnahme) || 0;
     const ausgabe = Number(neu.ausgabe) || 0;
     const saldo = currentSaldo + einnahme - ausgabe;
-    const { error } = await supabase.from('petit_cash_adit').insert({
+    const { error } = await supabase.from(tabelle).insert({
       datum: neu.datum, beschreibung: neu.beschreibung, konto: neu.konto || '???',
       einnahme, ausgabe, saldo, status: '⚠️',
     });
@@ -109,13 +116,13 @@ export default function PetitCashAdit() {
     setSaving(false);
   }
 
-  if (loading) return <div>Lade Petit Cash Manager…</div>;
+  if (loading) return <div>Lade {titel}…</div>;
 
   return (
     <div>
-      <h2 style={{ color: 'var(--color-primary)' }}>Petit Cash Manager</h2>
+      <h2 style={{ color: 'var(--color-primary)' }}>{titel}</h2>
       <p style={{ fontSize: 12.5, color: 'var(--color-muted)', marginTop: -6 }}>
-        Eigenständiges Kassenkonto, getrennt vom Hauptkassenbuch. Nur Zahlungen, die der Manager tatsächlich selbst leistet, laufen hier durch.
+        {hinweis}
       </p>
       {error && <div style={{ color: 'var(--color-danger)', marginBottom: 10 }}>{error}</div>}
 
@@ -183,8 +190,8 @@ export default function PetitCashAdit() {
               <div style={{ display: 'flex', gap: 8 }}>
                 <input placeholder="Google-Drive-Link einfügen…" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} style={{ flex: 1 }} />
                 <button onClick={addUrl} style={btnGhost}>+ Hinzufügen</button>
-                <a href="https://drive.google.com/drive/folders/153obLPJrMTLBN9IUlpN7EqWKWtFvNVWR" target="_blank" rel="noreferrer">
-                  <button type="button" style={btnGhost}>📁 Petit-Cash-Ordner öffnen</button>
+                <a href={ordnerUrl} target="_blank" rel="noreferrer">
+                  <button type="button" style={btnGhost}>📁 {ordnerLabel}</button>
                 </a>
               </div>
             </div>

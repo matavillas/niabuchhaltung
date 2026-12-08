@@ -56,7 +56,7 @@ export default function BerichtLilo() {
     <div style={{ maxWidth: 760 }}>
       <h2 style={{ color: 'var(--color-primary)' }}>Monatsbericht an Lilo</h2>
       <p style={{ fontSize: 12.5, color: 'var(--color-muted)', marginTop: -6 }}>
-        Fällig am 5. jedes Monats für den Vormonat: komplette Buchhaltung (Kasse, Petit Cash Manager, Bank), Lohntabelle, Income Hotel und Income Bar — auf Indonesisch.
+        Fällig am 5. jedes Monats für den Vormonat: komplette Buchhaltung (Kasse, Petit Cash Manager, Kasse Serangan, Bank), Lohntabelle, Income Hotel und Income Bar — auf Indonesisch.
       </p>
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 14 }}>
@@ -77,7 +77,7 @@ export default function BerichtLilo() {
           <div style={card}>
             <table style={{ fontSize: 13 }}>
               <tbody>
-                <tr><td>📄 {bericht.files[0].name}</td><td colSpan={2}>Kasse {i.pembukuan.kas} · Petit Cash {i.pembukuan.pc} · Bank {i.pembukuan.bank} Buchungen</td></tr>
+                <tr><td>📄 {bericht.files[0].name}</td><td colSpan={2}>Kasse {i.pembukuan.kas} · Petit Cash {i.pembukuan.pc} · Kasse Serangan {i.pembukuan.ks} · Bank {i.pembukuan.bank} Buchungen</td></tr>
                 <tr><td>📄 {bericht.files[1].name}</td><td>{i.lohn.anzahl} Mitarbeiter</td><td style={r}>{fmt(i.lohn.summe)}</td></tr>
                 <tr><td>📄 {bericht.files[2].name}</td><td>{i.hotel.anzahl} Buchungen</td><td style={r}>{fmt(i.hotel.summe)}</td></tr>
                 <tr><td>📄 {bericht.files[3].name}</td><td>{i.bar.anzahl} Rechnungen</td><td style={r}>{fmt(i.bar.summe)}</td></tr>

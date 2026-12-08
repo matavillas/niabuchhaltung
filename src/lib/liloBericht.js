@@ -1,5 +1,5 @@
 // Monatsbericht für Lilo (Steuerberater), Indonesisch:
-// Pembukuan (Buku Kas, Kas Kecil Manager, Buku Bank, Daftar Akun), Payroll, Income Hotel, Income Bar — als Excel.
+// Pembukuan (Buku Kas, Kas Kecil Manager, Kas Proyek Serangan, Buku Bank, Daftar Akun), Payroll, Income Hotel, Income Bar — als Excel.
 import { supabase } from './supabaseClient';
 
 const MONAT_ID = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOPEMBER', 'DESEMBER'];
@@ -32,7 +32,7 @@ export async function ladeBerichtsdaten(jahr, monat) {
   const tsBis = new Date(Date.parse(`${g.bis}T23:59:59+08:00`)).toISOString();
 
   const kbOrder = (b) => b.order('datum').order('sortierung', { ascending: true, nullsFirst: true }).order('created_at').order('id');
-  const [mitarbeiter, lohn, zimmer, rooms, abgleich, bar, kas, kasVor, pc, pcVor, bank, akun] = await Promise.all([
+  const [mitarbeiter, lohn, zimmer, rooms, abgleich, bar, kas, kasVor, pc, pcVor, ks, ksVor, bank, akun] = await Promise.all([
     q(supabase.from('lohn_mitarbeiter').select('*').order('sortierung').order('id')),
     q(supabase.from('lohn_monat').select('*').eq('jahr', jahr)),
     q(supabase.from('hotel_charges').select('*').gte('checkin_date', g.von).lte('checkin_date', g.bis).order('checkin_date').order('id')),
@@ -44,6 +44,8 @@ export async function ladeBerichtsdaten(jahr, monat) {
       .order('sortierung', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1)),
     q(supabase.from('petit_cash_adit').select('*').gte('datum', g.von).lte('datum', g.bis).order('datum').order('created_at')),
     q(supabase.from('petit_cash_adit').select('saldo').lt('datum', g.von).order('datum', { ascending: false }).order('created_at', { ascending: false }).limit(1)),
+    q(supabase.from('kasse_serangan').select('*').gte('datum', g.von).lte('datum', g.bis).order('datum').order('created_at')),
+    q(supabase.from('kasse_serangan').select('saldo').lt('datum', g.von).order('datum', { ascending: false }).order('created_at', { ascending: false }).limit(1)),
     q(supabase.from('bankbuch').select('*').neq('konto_nr', 'WISE-RK').gte('datum', g.von).lte('datum', g.bis).order('konto_nr').order('datum').order('created_at')),
     q(supabase.from('kontenplan').select('code,name,name_id')),
   ]);
@@ -53,7 +55,8 @@ export async function ladeBerichtsdaten(jahr, monat) {
   const akunName = Object.fromEntries(akun.map((a) => [a.code, a.name_id || a.name]));
   return {
     jahr, monat, g, mitarbeiter, lohn, zimmer, roomName, abgleichByHc, bar,
-    kas, kasAwal: kasVor[0] ? Number(kasVor[0].saldo) : 0, pc, pcAwal: pcVor[0] ? Number(pcVor[0].saldo) : 0, bank, akunName,
+    kas, kasAwal: kasVor[0] ? Number(kasVor[0].saldo) : 0, pc, pcAwal: pcVor[0] ? Number(pcVor[0].saldo) : 0,
+    ks, ksAwal: ksVor[0] ? Number(ksVor[0].saldo) : 0, bank, akunName,
   };
 }
 
@@ -146,21 +149,26 @@ async function pembukuan(d) {
   saldoZeile(k, `SALDO AKHIR ${bulan}`, 7, kasSaldo, 10);
   [5, 6, 7].forEach((c) => { k.getColumn(c).numFmt = NUM; });
 
-  // Kas Kecil Manager (Petit Cash)
-  const p = blatt(wb, 'Kas Kecil Manager', ['Tanggal', 'Keterangan', 'Kode Akun', 'Nama Akun', 'Pemasukan', 'Pengeluaran', 'Saldo', 'Status', 'Catatan', 'Bukti (Tautan Drive)'],
-    [12, 40, 10, 30, 14, 14, 14, 8, 46, 45]);
-  saldoZeile(p, `SALDO AWAL ${bulan}`, 7, d.pcAwal, 10);
-  let pcIn = 0; let pcOut = 0; let pcSaldo = d.pcAwal;
-  d.pc.forEach((r) => {
-    if (!r.beschreibung_id) ohneId.kas++;
-    pcIn += Number(r.einnahme) || 0; pcOut += Number(r.ausgabe) || 0;
-    if (r.saldo !== null && r.saldo !== undefined) pcSaldo = Number(r.saldo);
-    datenZeile(p, [tglPunkt(r.datum), ket(r, r.beschreibung), r.konto || '', d.akunName[r.konto] || '',
-      Number(r.einnahme) || null, Number(r.ausgabe) || null, null, r.status || '', cat(r), null], 10, urlsOf(r));
-  });
-  const pt = p.addRow(['', 'JUMLAH', '', '', pcIn, pcOut]); pt.font = fett;
-  saldoZeile(p, `SALDO AKHIR ${bulan}`, 7, pcSaldo, 10);
-  [5, 6, 7].forEach((c) => { p.getColumn(c).numFmt = NUM; });
+  // Kas Kecil Manager (Petit Cash) und Kas Proyek Serangan (Bargeld bei I Wayan Gusmika)
+  const nebenkasse = (name, zeilen, awal) => {
+    const p = blatt(wb, name, ['Tanggal', 'Keterangan', 'Kode Akun', 'Nama Akun', 'Pemasukan', 'Pengeluaran', 'Saldo', 'Status', 'Catatan', 'Bukti (Tautan Drive)'],
+      [12, 40, 10, 30, 14, 14, 14, 8, 46, 45]);
+    saldoZeile(p, `SALDO AWAL ${bulan}`, 7, awal, 10);
+    let ein = 0; let aus = 0; let saldo = awal;
+    zeilen.forEach((r) => {
+      if (!r.beschreibung_id) ohneId.kas++;
+      ein += Number(r.einnahme) || 0; aus += Number(r.ausgabe) || 0;
+      if (r.saldo !== null && r.saldo !== undefined) saldo = Number(r.saldo);
+      datenZeile(p, [tglPunkt(r.datum), ket(r, r.beschreibung), r.konto || '', d.akunName[r.konto] || r.konto_name || '',
+        Number(r.einnahme) || null, Number(r.ausgabe) || null, null, r.status || '', cat(r), null], 10, urlsOf(r));
+    });
+    const pt = p.addRow(['', 'JUMLAH', '', '', ein, aus]); pt.font = fett;
+    saldoZeile(p, `SALDO AKHIR ${bulan}`, 7, saldo, 10);
+    [5, 6, 7].forEach((c) => { p.getColumn(c).numFmt = NUM; });
+    return saldo;
+  };
+  const pcSaldo = nebenkasse('Kas Kecil Manager', d.pc, d.pcAwal);
+  const ksSaldo = nebenkasse('Kas Proyek Serangan', d.ks, d.ksAwal);
 
   // Buku Bank
   const b = blatt(wb, 'Buku Bank', ['Tanggal', 'Rekening', 'Keterangan', 'Teks Bank', 'Kode Akun', 'Nama Akun', 'Debit', 'Kredit', 'Saldo', 'Status', 'Catatan', 'Bukti (Tautan Drive)'],
@@ -179,7 +187,7 @@ async function pembukuan(d) {
   k.autoFilter = { from: 'A1', to: 'J1' };
 
   // Daftar Akun (nur verwendete Konten)
-  const codes = new Set([...d.kas.map((r) => r.konto), ...d.pc.map((r) => r.konto), ...d.bank.map((r) => r.konto_neu)].filter(Boolean));
+  const codes = new Set([...d.kas.map((r) => r.konto), ...d.pc.map((r) => r.konto), ...d.ks.map((r) => r.konto), ...d.bank.map((r) => r.konto_neu)].filter(Boolean));
   const a = blatt(wb, 'Daftar Akun', ['Kode Akun', 'Nama Akun'], [12, 60]);
   [...codes].sort((x, y) => String(x).localeCompare(String(y), 'de', { numeric: true }))
     .forEach((c) => datenZeile(a, [c, d.akunName[c] || '(belum ada di daftar akun)'], null, []));
@@ -194,9 +202,11 @@ async function pembukuan(d) {
     ['Dibuat tanggal', tglPunkt(new Date().toISOString().slice(0, 10))],
     ['Jumlah transaksi Buku Kas', d.kas.length],
     ['Jumlah transaksi Kas Kecil Manager', d.pc.length],
+    ['Jumlah transaksi Kas Proyek Serangan', d.ks.length],
     ['Jumlah transaksi Buku Bank', d.bank.length],
     ['Saldo akhir Buku Kas', kasSaldo],
     ['Saldo akhir Kas Kecil Manager', pcSaldo],
+    ['Saldo akhir Kas Proyek Serangan', ksSaldo],
     ...Object.entries(proKonto).map(([kk, v]) => [`Rekening ${v.name}`, `${v.n} transaksi · Debit ${v.debit.toLocaleString('id-ID')} · Kredit ${v.kredit.toLocaleString('id-ID')}`]),
     [],
     ['Keterangan Status'],
@@ -321,8 +331,8 @@ export async function erstelleBericht(jahr, monat) {
     hotel: { anzahl: d.zimmer.length, summe: d.zimmer.reduce((s, z) => s + Math.round(Number(z.amount_k) * 1000), 0), offen: d.zimmer.filter((z) => d.abgleichByHc[z.id]?.match_status !== 'matched').length },
     bar: { anzahl: d.bar.length, summe: d.bar.reduce((s, b) => s + Math.round(Number(b.total_k) * 1000), 0) },
     pembukuan: {
-      kas: d.kas.length, pc: d.pc.length, bank: d.bank.length, ohneId,
-      warnung: [...d.kas, ...d.pc, ...d.bank].filter((r) => String(r.status || '').includes('⚠') || (!r.konto && !r.konto_neu)).length,
+      kas: d.kas.length, pc: d.pc.length, ks: d.ks.length, bank: d.bank.length, ohneId,
+      warnung: [...d.kas, ...d.pc, ...d.ks, ...d.bank].filter((r) => String(r.status || '').includes('⚠') || (!r.konto && !r.konto_neu)).length,
       bankBis: Object.entries(d.bank.reduce((m, r) => { m[r.konto_nr] = r.datum > (m[r.konto_nr] || '') ? r.datum : m[r.konto_nr]; return m; }, {})),
     },
   };
