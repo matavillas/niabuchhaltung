@@ -72,6 +72,17 @@ export default function Lohn() {
     else { setMsg(`${rows.length} Zeile(n) gespeichert.`); load(); }
   }
 
+  async function zahlungenAnlegen() {
+    setMsg(''); setError('');
+    const { data, error } = await supabase.rpc('wiederkehrende_anlegen', { p_jahr: jahr, p_monat: monat });
+    if (error) { setError(error.message); return; }
+    const neu = (data || []).filter((r) => r.betrag != null);
+    setMsg(neu.length
+      ? `${neu.length} Zahlung(en) für ${MONATE[monat - 1]} angelegt: ${neu.map((r) => `${r.bezeichnung} ${fmt(r.zahlbetrag)}`).join(', ')}. Siehe „Offene Zahlungen“.`
+      : `Für ${MONATE[monat - 1]} ${jahr} sind schon alle Zahlungen angelegt.`);
+    load();
+  }
+
   async function mitarbeiterAnlegen() {
     setError('');
     const { error } = await supabase.from('lohn_mitarbeiter').insert({
@@ -109,6 +120,9 @@ export default function Lohn() {
         </select>
         <button onClick={speichern} disabled={!Object.keys(edit).length} style={btn(true)}>Speichern</button>
         <button onClick={() => setNeu({ name: '', status: 1, geschlecht: 1 })} style={btn(false)}>+ Mitarbeiter</button>
+        <button onClick={zahlungenAnlegen} disabled={Object.keys(edit).length > 0} title={Object.keys(edit).length ? 'Erst speichern' : ''} style={btn(false)}>
+          💸 Als offene Zahlungen anlegen
+        </button>
       </div>
 
       {neu && (

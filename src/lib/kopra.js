@@ -42,6 +42,7 @@ function istErstattung(g) {
 
 export function remarkFuer(g) {
   const n = g.rows.length;
+  if (n === 1 && g.rows[0].kopra_remark) return String(g.rows[0].kopra_remark).slice(0, 20);
   if (istErstattung(g)) return `${n} Belege Erstattung`.slice(0, 20);
   return `Bayar ${n} ${g.empfaenger.belegart || 'nota'}`.slice(0, 20);
 }

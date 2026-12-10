@@ -42,6 +42,8 @@ export default function OffeneZahlungen() {
   const [lauf, setLauf] = useState(null); // Ergebnis des letzten Zahllaufs
   const [biFast, setBiFast] = useState(false);
   const [zeigeEmpf, setZeigeEmpf] = useState(false);
+  const [zeigeNeu, setZeigeNeu] = useState(false);
+  const [zeigeWk, setZeigeWk] = useState(false);
   const umschalten = (id) => setOffen((alt) => { const n = new Set(alt); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const empfById = useMemo(() => new Map(empf.map((e) => [e.id, e])), [empf]);
@@ -232,10 +234,17 @@ export default function OffeneZahlungen() {
             {f.label}
           </button>
         ))}
-        <button onClick={() => setZeigeEmpf((v) => !v)} style={{ ...styles.tab, marginLeft: 'auto' }}>👥 Empfänger ({empf.length})</button>
+        <button onClick={() => setZeigeNeu((v) => !v)} style={{ ...styles.tab, marginLeft: 'auto' }}>✍ Zahlung eingeben</button>
+        <button onClick={() => setZeigeWk((v) => !v)} style={styles.tab}>🔁 Monatlich</button>
+        <button onClick={() => setZeigeEmpf((v) => !v)} style={styles.tab}>👥 Empfänger ({empf.length})</button>
       </div>
 
       {zeigeEmpf && <Empfaenger empf={empf} setEmpf={setEmpf} setError={setError} />}
+      {zeigeNeu && (
+        <ManuelleZahlung empf={empf} konten={konten} wer={wer} setError={setError}
+          onNeu={(row) => { setRows((a) => [row, ...a]); setMeldung({ typ: 'ok', text: `Zahlung an ${row.empfaenger} über Rp ${fmt(row.betrag)} eingetragen.` }); filterSetzen('offen'); }} />
+      )}
+      {zeigeWk && <Wiederkehrend empf={empf} konten={konten} setError={setError} onAngelegt={load} />}
 
       {/* Aktionsleiste für die Auswahl */}
       <div style={styles.leiste}>
@@ -292,6 +301,8 @@ export default function OffeneZahlungen() {
                   <td style={styles.klein}>{formatDatum(r.eingang)}<div style={{ color: 'var(--color-muted)' }}>{r.beleg_datum || ''}</div></td>
                   <td style={styles.zelle}>
                     <div style={styles.kurz} title={r.empfaenger}>{r.empfaenger}</div>
+                    {r.quelle === 'manuell' && <div style={styles.tagMuted}>✍ von Hand</div>}
+                    {r.quelle === 'wiederkehrend' && <div style={styles.tagMuted}>🔁 monatlich {r.periode || ''}</div>}
                     {r.erstattung_rainer
                       ? <div style={styles.tag}>↪ Erstattung an Rainer</div>
                       : e ? <div style={styles.tagMuted} title={`${e.bank} ${e.konto_nr}`}>{e.bank} {e.ft_service === 'BAU' ? '· BI-FAST' : ''}</div>
@@ -409,6 +420,213 @@ function ZahllaufErgebnis({ lauf, onClose }) {
       {lauf.ohneEmpfaenger.length > 0 && (
         <div style={{ color: 'var(--color-warning)' }}>
           <b>Nicht in der Datei, weil kein Empfängerkonto zugeordnet:</b> {lauf.ohneEmpfaenger.map((r) => `${r.empfaenger} (${fmt(r.betrag)})`).join(', ')} – mit ✎ zuordnen und neu erstellen.
+        </div>
+      )}
+    </div>
+  );
+}
+
+const heuteISO = () => {
+  const d = new Date(); const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+const zahl = (v) => Number(String(v ?? '').replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, '')) || 0;
+const NEU_LEER = { empfaenger_id: '', empfaenger: '', beschreibung: '', betrag: '', konto: '', beleg_datum: '', hinweis: '', erstattung: false };
+
+// Zahlung ohne Beleg aus dem Payment-Ordner direkt eintippen
+function ManuelleZahlung({ empf, konten, wer, setError, onNeu }) {
+  const [f, setF] = useState({ ...NEU_LEER, beleg_datum: heuteISO() });
+  const [busy, setBusy] = useState(false);
+  const w = (k) => (ev) => setF({ ...f, [k]: ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value });
+  const rainer = empf.find((e) => e.kopra_name === 'RAINER KERZEL');
+  async function speichern() {
+    const e = empf.find((x) => x.id === f.empfaenger_id);
+    const name = f.empfaenger.trim() || e?.name || '';
+    if (!name || !f.beschreibung.trim() || !zahl(f.betrag)) { setError('Empfänger, Beschreibung und Betrag sind Pflicht.'); return; }
+    setBusy(true);
+    const [j, m, t] = (f.beleg_datum || '').split('-');
+    const row = {
+      status: 'offen', quelle: 'manuell', eingang: heuteISO(), beleg_datum: f.beleg_datum ? `${t}.${m}.${j}` : null,
+      empfaenger: name, empfaenger_id: f.erstattung && rainer ? rainer.id : (f.empfaenger_id || null),
+      erstattung_rainer: f.erstattung, beschreibung: f.beschreibung.trim(), betrag: zahl(f.betrag),
+      konto_vorschlag: f.konto || null,
+      hinweis: [f.hinweis.trim(), `von Hand eingegeben${wer ? ` (${wer})` : ''}`].filter(Boolean).join(' | '),
+    };
+    const { data, error } = await supabase.from('offene_zahlungen').insert(row).select('*').single();
+    if (error) setError(error.message); else { onNeu(data); setF({ ...NEU_LEER, beleg_datum: heuteISO() }); }
+    setBusy(false);
+  }
+  return (
+    <div style={{ ...styles.box, borderColor: 'var(--color-primary)' }}>
+      <b>Zahlung von Hand eingeben</b>
+      <div style={{ fontSize: 11.5, color: 'var(--color-muted)', margin: '2px 0 8px' }}>
+        Für Zahlungen ohne Beleg im Ordner „Payment“. Ein Beleg kann später im Ordner „Bank“ abgelegt werden; der Morgenlauf verknüpft ihn mit der Bankzeile.
+      </div>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <label style={styles.feld}>Empfängerkonto
+          <select value={f.empfaenger_id} disabled={f.erstattung} onChange={w('empfaenger_id')} style={{ fontSize: 12, maxWidth: 240 }}>
+            <option value="">— keins / neuer Empfänger —</option>
+            {empf.filter((x) => x.aktiv).map((x) => <option key={x.id} value={x.id}>{x.name} · {x.bank}</option>)}
+          </select>
+        </label>
+        <label style={styles.feld}>Empfänger (Name, falls abweichend)
+          <input value={f.empfaenger} onChange={w('empfaenger')} style={{ fontSize: 12, width: 170 }} />
+        </label>
+        <label style={{ ...styles.feld, flex: 1, minWidth: 200 }}>Beschreibung
+          <input value={f.beschreibung} onChange={w('beschreibung')} style={{ fontSize: 12, width: '100%' }} />
+        </label>
+        <label style={styles.feld}>Betrag
+          <input value={f.betrag} onChange={w('betrag')} style={{ fontSize: 12, width: 120, textAlign: 'right' }} placeholder="z. B. 1.500.000" />
+        </label>
+        <label style={styles.feld}>Konto
+          <select value={f.konto} onChange={w('konto')} style={{ fontSize: 12, maxWidth: 240 }}>
+            <option value="">— offen —</option>
+            {konten.map((x) => <option key={x.code} value={x.code}>{x.code} {x.name}{x.name_de ? ` (${x.name_de})` : ''}</option>)}
+          </select>
+        </label>
+        <label style={styles.feld}>Belegdatum
+          <input type="date" value={f.beleg_datum} onChange={w('beleg_datum')} style={{ fontSize: 12 }} />
+        </label>
+        <label style={{ ...styles.feld, flex: 1, minWidth: 200 }}>Hinweis
+          <input value={f.hinweis} onChange={w('hinweis')} style={{ fontSize: 12, width: '100%' }} />
+        </label>
+        <label style={{ ...styles.feld, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 16 }}>
+          <input type="checkbox" checked={f.erstattung} onChange={w('erstattung')} /> von Rainer vorgestreckt → an Rainer erstatten
+        </label>
+        <button disabled={busy} onClick={speichern} style={{ ...styles.btnPay, marginTop: 14 }}>Eintragen</button>
+      </div>
+    </div>
+  );
+}
+
+const MONATE_DE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const WK_LEER = { bezeichnung: '', empfaenger_id: '', lohn_mitarbeiter_id: '', betrag: '', konto: '', beschreibung: '{monat} {jahr}', remark: '{mon} {jahr}' };
+
+// Monatliche Zahlungen: Vorlagen pflegen und für einen Monat anlegen
+export function Wiederkehrend({ empf, konten, setError, onAngelegt }) {
+  const [liste, setListe] = useState([]);
+  const [ma, setMa] = useState([]);
+  const [neu, setNeu] = useState(WK_LEER);
+  const vm = new Date(); vm.setDate(1); vm.setMonth(vm.getMonth() - 1);
+  const [jahr, setJahr] = useState(vm.getFullYear());
+  const [monat, setMonat] = useState(vm.getMonth() + 1);
+  const [erg, setErg] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  async function laden() {
+    const [a, b] = await Promise.all([
+      supabase.from('wiederkehrende_zahlungen').select('*').order('sortierung', { nullsFirst: false }).order('bezeichnung'),
+      supabase.from('lohn_mitarbeiter').select('id,name,austritt').order('sortierung'),
+    ]);
+    if (a.error) setError(a.error.message); else setListe(a.data || []);
+    if (!b.error) setMa(b.data || []);
+  }
+  useEffect(() => { laden(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function aendern(v, patch) {
+    const { error } = await supabase.from('wiederkehrende_zahlungen').update(patch).eq('id', v.id);
+    if (error) setError(error.message); else setListe((l) => l.map((x) => (x.id === v.id ? { ...x, ...patch } : x)));
+  }
+  async function anlegen() {
+    if (!neu.bezeichnung.trim() || (!neu.lohn_mitarbeiter_id && !zahl(neu.betrag))) { setError('Bezeichnung und Betrag (oder Mitarbeiter aus der Lohnliste) sind Pflicht.'); return; }
+    const row = {
+      bezeichnung: neu.bezeichnung.trim(), empfaenger_id: neu.empfaenger_id || null,
+      lohn_mitarbeiter_id: neu.lohn_mitarbeiter_id ? Number(neu.lohn_mitarbeiter_id) : null,
+      betrag: neu.lohn_mitarbeiter_id ? null : zahl(neu.betrag), konto: neu.konto || null,
+      beschreibung: neu.beschreibung.includes('{') ? `${neu.bezeichnung.trim()} ${neu.beschreibung}` : neu.beschreibung,
+      remark: neu.remark || '{mon} {jahr}', sortierung: (liste.length + 1) * 10,
+    };
+    const { data, error } = await supabase.from('wiederkehrende_zahlungen').insert(row).select('*').single();
+    if (error) setError(error.message); else { setListe((l) => [...l, data]); setNeu(WK_LEER); }
+  }
+  async function erzeugen() {
+    setBusy(true); setErg(null);
+    const { data, error } = await supabase.rpc('wiederkehrende_anlegen', { p_jahr: jahr, p_monat: monat });
+    if (error) setError(error.message); else { setErg(data || []); onAngelegt?.(); }
+    setBusy(false);
+  }
+  const w = (k) => (ev) => setNeu({ ...neu, [k]: ev.target.value });
+  const empfName = (id) => empf.find((e) => e.id === id)?.name;
+
+  return (
+    <div style={{ ...styles.box, borderColor: 'var(--color-border)' }}>
+      <b>Monatliche Zahlungen</b>
+      <div style={{ fontSize: 11.5, color: 'var(--color-muted)', margin: '2px 0 8px' }}>
+        Am 1. jedes Monats legt der Morgenlauf (06:52 Uhr) die aktiven Zahlungen für den Vormonat automatisch als offene Zahlungen an.
+        Löhne kommen aus der Lohnliste (Basic Salary); ist die Lohnliste für den Monat noch leer, werden die Werte vom Vormonat übernommen und dort eingetragen.
+        Offene Vorschüsse (Kasbon) werden mit ihrer Monatsrate abgezogen. Jede Zahlung entsteht pro Monat nur einmal.
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ fontSize: 12 }}>
+          <thead><tr><th>Aktiv</th><th>Bezeichnung</th><th>Betrag</th><th>Empfängerkonto</th><th>Konto</th><th>Text in der Überweisung</th><th>Notiz</th></tr></thead>
+          <tbody>
+            {liste.map((v) => (
+              <tr key={v.id} style={v.aktiv ? undefined : { opacity: 0.5 }}>
+                <td><input type="checkbox" checked={v.aktiv} onChange={() => aendern(v, { aktiv: !v.aktiv })} /></td>
+                <td>{v.bezeichnung}</td>
+                <td style={{ textAlign: 'right' }}>
+                  {v.lohn_mitarbeiter_id ? <span title="Betrag aus der Lohnliste">aus Lohnliste</span> : (
+                    <input defaultValue={fmt(v.betrag)} onBlur={(ev) => { const b = zahl(ev.target.value); if (b && b !== Number(v.betrag)) aendern(v, { betrag: b }); }} style={{ ...styles.inp, width: 100, textAlign: 'right' }} />
+                  )}
+                </td>
+                <td>
+                  <select value={v.empfaenger_id || ''} onChange={(ev) => aendern(v, { empfaenger_id: ev.target.value || null })} style={{ ...styles.inp, width: 190 }}>
+                    <option value="">— fehlt —</option>
+                    {empf.filter((x) => x.aktiv).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  </select>
+                  {!v.empfaenger_id && <div style={{ fontSize: 10.5, color: 'var(--color-warning)' }}>unter 👥 Empfänger anlegen</div>}
+                </td>
+                <td>
+                  <select value={v.konto || ''} onChange={(ev) => aendern(v, { konto: ev.target.value || null })} style={{ ...styles.inp, width: 150 }}>
+                    <option value="">—</option>
+                    {konten.map((x) => <option key={x.code} value={x.code}>{x.code} {x.name_de || x.name}</option>)}
+                  </select>
+                </td>
+                <td>{v.remark}</td>
+                <td style={{ color: 'var(--color-muted)' }}>{v.notiz || (empfName(v.empfaenger_id) ? '' : '')}</td>
+              </tr>
+            ))}
+            <tr>
+              <td></td>
+              <td><input value={neu.bezeichnung} onChange={w('bezeichnung')} placeholder="z. B. Muliani – Gehalt" style={styles.inp} /></td>
+              <td>
+                <select value={neu.lohn_mitarbeiter_id} onChange={w('lohn_mitarbeiter_id')} style={{ ...styles.inp, width: 120 }}>
+                  <option value="">fester Betrag</option>
+                  {ma.filter((m) => !m.austritt).map((m) => <option key={m.id} value={m.id}>Lohnliste: {m.name}</option>)}
+                </select>
+                {!neu.lohn_mitarbeiter_id && <input value={neu.betrag} onChange={w('betrag')} placeholder="Betrag" style={{ ...styles.inp, width: 100, marginTop: 3 }} />}
+              </td>
+              <td>
+                <select value={neu.empfaenger_id} onChange={w('empfaenger_id')} style={{ ...styles.inp, width: 190 }}>
+                  <option value="">— fehlt —</option>
+                  {empf.filter((x) => x.aktiv).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </select>
+              </td>
+              <td>
+                <select value={neu.konto} onChange={w('konto')} style={{ ...styles.inp, width: 150 }}>
+                  <option value="">—</option>
+                  {konten.map((x) => <option key={x.code} value={x.code}>{x.code} {x.name_de || x.name}</option>)}
+                </select>
+              </td>
+              <td><input value={neu.remark} onChange={w('remark')} title="max. 20 Zeichen; {mon} = Monat kurz, {jahr} = Jahr" style={{ ...styles.inp, width: 120 }} /></td>
+              <td><button onClick={anlegen} style={styles.btnPay}>+ Anlegen</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 12.5 }}>Jetzt anlegen für</span>
+        <select value={monat} onChange={(e) => setMonat(Number(e.target.value))}>{MONATE_DE.map((n, i) => <option key={n} value={i + 1}>{n}</option>)}</select>
+        <select value={jahr} onChange={(e) => setJahr(Number(e.target.value))}>{[2026, 2027].map((j) => <option key={j}>{j}</option>)}</select>
+        <button disabled={busy} onClick={erzeugen} style={styles.btnMain}>Zahlungen anlegen</button>
+      </div>
+      {erg && (
+        <div style={{ marginTop: 8, fontSize: 12 }}>
+          {erg.length === 0 ? 'Nichts Neues – für diesen Monat sind alle aktiven Zahlungen schon angelegt.' : (
+            <ul style={{ margin: '4px 0 0 18px' }}>
+              {erg.map((r) => <li key={r.bezeichnung}>{r.bezeichnung}: {r.betrag == null ? '—' : `Rp ${fmt(r.zahlbetrag)}`}{r.abzug ? ` (Lohn ${fmt(r.betrag)} − Kasbon ${fmt(r.abzug)})` : ''}{r.hinweis ? ` · ${r.hinweis}` : ''}</li>)}
+            </ul>
+          )}
         </div>
       )}
     </div>
