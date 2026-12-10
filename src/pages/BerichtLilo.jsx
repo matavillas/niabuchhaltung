@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { erstelleBericht } from '../lib/liloBericht';
+import { supabase } from '../lib/supabaseClient';
+import { useAuth } from '../context/AuthContext';
 import { MONATE } from './Lohn';
 
 const fmt = (n) => Number(n || 0).toLocaleString('de-DE');
@@ -19,6 +21,14 @@ export default function BerichtLilo() {
   const [laedt, setLaedt] = useState(false);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
+  const [fest, setFest] = useState(null); // festgeschrieben bis (yyyy-mm-dd)
+  const [sperrt, setSperrt] = useState(false);
+  const { profile } = useAuth();
+  const istGM = profile?.role === 'generalmanager';
+
+  useEffect(() => {
+    supabase.from('festschreibung').select('bis').eq('id', 1).maybeSingle().then(({ data }) => setFest(data?.bis || null));
+  }, []);
 
   useEffect(() => {
     let aktiv = true;
@@ -41,7 +51,19 @@ export default function BerichtLilo() {
     });
   }
 
+  async function festschreiben() {
+    if (!bericht || sperrt) return;
+    const ende = bericht.bis;
+    if (!window.confirm(`Bericht ${bericht.label} an Lilo gesendet?\n\nDanach ist der Zeitraum bis ${ende.slice(8, 10)}.${ende.slice(5, 7)}.${ende.slice(0, 4)} festgeschrieben: Datum, Betrag und Konto sowie Anlegen und Löschen sind in Kasse, Petit Cash, Kasse Serangan und Bank gesperrt. Korrekturen nur noch per Umbuchung.`)) return;
+    setSperrt(true); setError(''); setMsg('');
+    const { data, error: e } = await supabase.rpc('monat_festschreiben', { p_bis: ende, p_hinweis: `${bericht.label} an Lilo gemeldet – in der App festgeschrieben` });
+    if (e) setError(e.message);
+    else { setFest(data?.bis || ende); setMsg(`${bericht.label} ist jetzt festgeschrieben.`); }
+    setSperrt(false);
+  }
+
   const i = bericht?.info;
+  const schonFest = bericht && fest && bericht.bis <= fest;
   const warnungen = [];
   if (i) {
     if (!i.lohn.anzahl) warnungen.push('Für diesen Monat sind keine Löhne erfasst (Seite „Löhne“).');
@@ -93,9 +115,12 @@ export default function BerichtLilo() {
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <button onClick={herunterladen} style={{ ...btn, background: 'var(--color-primary)', borderColor: 'var(--color-primary)', fontSize: 15, padding: '12px 22px' }}>Berichte herunterladen</button>
+            {schonFest
+              ? <span style={{ alignSelf: 'center', fontSize: 13, color: 'var(--color-success)' }}>🔒 Festgeschrieben</span>
+              : istGM && <button onClick={festschreiben} disabled={sperrt} style={{ ...btn, background: 'var(--color-warning)', borderColor: 'var(--color-warning)', fontSize: 15, padding: '12px 22px' }}>{sperrt ? 'Wird festgeschrieben…' : 'An Lilo gesendet – Monat festschreiben'}</button>}
           </div>
           <p style={{ fontSize: 11.5, color: 'var(--color-muted)', marginTop: 10 }}>
-            Lädt alle vier Dateien in den Download-Ordner. Danach in WhatsApp den Chat mit Lilo öffnen und die Dateien anhängen.
+            Lädt alle vier Dateien in den Download-Ordner. Danach in WhatsApp den Chat mit Lilo öffnen und die Dateien anhängen. Sobald der Bericht verschickt ist, „An Lilo gesendet – Monat festschreiben“ drücken.
           </p>
         </>
       )}
