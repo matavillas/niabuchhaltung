@@ -94,6 +94,7 @@ body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidd
 .tbtn.served{background:var(--bg);color:var(--text2);border:1.5px solid var(--border)}
 .empty{grid-column:1/-1;text-align:center;padding:50px;color:var(--text3);font-size:14px}
 </style>
+<script src="rms_auth.js"></script>
 </head>
 <body class="de">
 
@@ -216,7 +217,7 @@ function setLang(l){
 var staff=[];
 async function loadStaff(){
   try{
-    staff=await sbGet('staff','active=eq.true&order=fname');
+    staff=await sbGet('staff','select=id,fname,lname,role,active,preferred_lang&active=eq.true&order=fname');
     buildSelect();autoLoginFromQuery();
   }catch(e){console.warn('Staff load failed:',e);buildSelect();}
 }
@@ -261,13 +262,15 @@ function autoLoginFromQuery(){
     doLogin();
   }catch(e){console.warn('Auto-Login fehlgeschlagen:',e);}
 }
-function doLogin(){
+async function doLogin(){
   var sid=document.getElementById('login-role').value;
   var pin=Array.from(document.querySelectorAll('.pin')).map(function(p){return p.value;}).join('');
   var m=staff.find(function(s){return String(s.id)===String(sid);});
   if(!m){document.getElementById('login-err').textContent=t('selectStaff');return;}
-  if(m.pin===null||m.pin===undefined||m.pin===''){document.getElementById('login-err').textContent=t('noPin')||'Kein PIN hinterlegt';clearPins();return;}
-  if(pin.length<4||String(m.pin).padStart(4,'0')!==pin){document.getElementById('login-err').textContent=t('wrongPin');clearPins();document.querySelectorAll('.pin')[0].focus();return;}
+  var ok=false;
+  try{ok=pin.length===4&&await RMS_AUTH.checkPin(m.id,pin);}
+  catch(e){document.getElementById('login-err').textContent='⚠ '+e.message;clearPins();return;}
+  if(!ok){document.getElementById('login-err').textContent=t('wrongPin');clearPins();document.querySelectorAll('.pin')[0].focus();return;}
   document.getElementById('login').classList.add('hidden');
   var un=document.getElementById('topbar-user');if(un)un.textContent=m.fname;
   if(typeof afterLogin==='function')afterLogin(m);

@@ -105,6 +105,7 @@ tr:last-child td{border-bottom:none}
 .avail-toggle::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}
 .avail-toggle.on::after{transform:translateX(16px)}
 </style>
+<script src="rms_auth.js"></script>
 </head>
 <body class="de">
 
@@ -432,7 +433,7 @@ function setLang(l){lang=l;document.body.className=l;document.querySelectorAll('
 var staff=[];
 async function loadStaff(){
   try{
-    var r=await fetch('https://pxzdkyvndosikdmstnpp.supabase.co/rest/v1/staff?active=eq.true&order=fname',{
+    var r=await fetch('https://pxzdkyvndosikdmstnpp.supabase.co/rest/v1/staff?select=id,fname,lname,role,active,preferred_lang&active=eq.true&order=fname',{
       headers:{'apikey':'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB4emRreXZuZG9zaWtkbXN0bnBwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTIyNzQsImV4cCI6MjA5NTEyODI3NH0.QX1Iki-lguTfVsmyYWA9yPRtC8Qln-lMhSbCdMSdlYw','Authorization':'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB4emRreXZuZG9zaWtkbXN0bnBwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTIyNzQsImV4cCI6MjA5NTEyODI3NH0.QX1Iki-lguTfVsmyYWA9yPRtC8Qln-lMhSbCdMSdlYw'}
     });
     if(!r.ok) throw new Error(r.status);
@@ -486,12 +487,15 @@ function autoLoginFromQuery(){
     doLogin();
   }catch(e){console.warn('Auto-Login fehlgeschlagen:',e);}
 }
-function doLogin(){
+async function doLogin(){
   var sid=parseInt(document.getElementById('login-role').value);
   var pin=Array.from(document.querySelectorAll('.pin')).map(function(p){return p.value;}).join('');
   var m=staff.find(function(s){return s.id===sid;});
   if(!m){document.getElementById('login-err').textContent='Bitte Mitarbeiter wählen';return;}
-  if(m.pin!==pin){document.getElementById('login-err').textContent='Falscher PIN';clearPins();document.querySelectorAll('.pin')[0].focus();return;}
+  var ok=false;
+  try{ok=pin.length===4&&await RMS_AUTH.checkPin(m.id,pin);}
+  catch(e){document.getElementById('login-err').textContent='⚠ '+e.message;clearPins();return;}
+  if(!ok){document.getElementById('login-err').textContent='Falscher PIN';clearPins();document.querySelectorAll('.pin')[0].focus();return;}
   document.getElementById('login').classList.add('hidden');
   var un=document.getElementById('topbar-user');if(un)un.textContent=m.fname;
   if(typeof afterLogin==='function')afterLogin(m);
@@ -705,10 +709,10 @@ async function loadLoginLog(){
 
 async function loadStaffTable(){
   try{
-    allStaff=await sbGet('staff','select=*&order=fname');
+    allStaff=await sbGet('staff','select=id,fname,lname,role,active,preferred_lang&order=fname');
     var langLabel={de:'DE',en:'EN',id:'ID'};
     document.getElementById('staff-tbody').innerHTML=allStaff.map(function(s){
-      return '<tr><td>'+s.fname+' '+(s.lname||'')+'</td><td><code>'+s.pin+'</code></td>'+
+      return '<tr><td>'+s.fname+' '+(s.lname||'')+'</td><td><code>••••</code></td>'+
         '<td>'+s.role+'</td><td>'+(langLabel[s.preferred_lang]||'DE')+'</td>'+
         '<td><button class="del-btn" style="background:var(--accent-bg);color:var(--accent);border-color:var(--accent);margin-right:6px" onclick="editStaff('+s.id+')">✎</button>'+
         '<button class="del-btn" onclick="delStaff('+s.id+')">✕</button></td></tr>';
@@ -720,7 +724,7 @@ function showAddStaff(){
   editingStaffId=null;
   document.getElementById('sf-fname').value='';
   document.getElementById('sf-lname').value='';
-  document.getElementById('sf-pin').value='';
+  document.getElementById('sf-pin').value='';document.getElementById('sf-pin').placeholder='PIN';
   document.getElementById('sf-role').value='service';
   document.getElementById('sf-lang').value='de';
   document.getElementById('staff-form-title').textContent=lang==='de'?'Neuer Mitarbeiter':'New staff member';
@@ -734,7 +738,7 @@ function editStaff(id){
   editingStaffId=id;
   document.getElementById('sf-fname').value=s.fname||'';
   document.getElementById('sf-lname').value=s.lname||'';
-  document.getElementById('sf-pin').value=s.pin||'';
+  document.getElementById('sf-pin').value='';document.getElementById('sf-pin').placeholder=lang==='de'?'leer = PIN bleibt':'empty = keep PIN';
   document.getElementById('sf-role').value=s.role||'service';
   document.getElementById('sf-lang').value=s.preferred_lang||'de';
   document.getElementById('staff-form-title').textContent=lang==='de'?'Mitarbeiter bearbeiten':'Edit staff member';
@@ -748,12 +752,13 @@ async function saveStaff(){
   var pin=document.getElementById('sf-pin').value.trim();
   var role=document.getElementById('sf-role').value;
   var prefLang=document.getElementById('sf-lang').value;
-  if(!fname||!pin||pin.length!==4){notify('⚠ Vorname und 4-stellige PIN erforderlich');return;}
+  if(!fname||(!editingStaffId&&!pin)||(pin&&!/^\d{4}$/.test(pin))){notify('⚠ Vorname und 4-stellige PIN erforderlich');return;}
   try{
     if(editingStaffId){
-      await sbPatch('staff','id=eq.'+editingStaffId,{fname:fname,lname:lname,pin:pin,role:role,preferred_lang:prefLang});
+      var upd={fname:fname,lname:lname,role:role,preferred_lang:prefLang};if(pin)upd.pin=pin;
+      await sbPatch('staff','id=eq.'+editingStaffId,upd);
     }else{
-      await sbPost('staff',{fname:fname,lname:lname,pin:pin,role:role,preferred_lang:prefLang,active:true});
+      await sbPost('staff?select=id',{fname:fname,lname:lname,pin:pin,role:role,preferred_lang:prefLang,active:true});
     }
     editingStaffId=null;
     document.getElementById('add-staff-form').style.display='none';
