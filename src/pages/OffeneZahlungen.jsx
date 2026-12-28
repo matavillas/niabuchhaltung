@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { formatDatum } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
@@ -44,6 +44,9 @@ export default function OffeneZahlungen() {
   const [zeigeEmpf, setZeigeEmpf] = useState(false);
   const [zeigeNeu, setZeigeNeu] = useState(false);
   const [zeigeWk, setZeigeWk] = useState(false);
+  const [neuEmpf, setNeuEmpf] = useState(false); // Eingabefenster „+ Empfänger“
+  const [empfSel, setEmpfSel] = useState(() => new Set()); // angehakt für die Kopra-Empfängerliste
+  const empfRef = useRef(null);
   const umschalten = (id) => setOffen((alt) => { const n = new Set(alt); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const empfById = useMemo(() => new Map(empf.map((e) => [e.id, e])), [empf]);
@@ -204,6 +207,11 @@ export default function OffeneZahlungen() {
   if (loading) return <div>Lade offene Zahlungen…</div>;
 
   const driveBereit = !!(einst.drive_skript_url && einst.drive_skript_token);
+  const inaktiv = empf.filter((e) => !e.aktiv).length;
+  function empfAnzeigen() {
+    setZeigeEmpf(true);
+    setTimeout(() => empfRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+  }
   const auswahlSumme = auswahl.reduce((s, r) => s + zahlbetragVon(r, empfById.get(r.empfaenger_id)), 0);
 
   return (
@@ -236,10 +244,9 @@ export default function OffeneZahlungen() {
         ))}
         <button onClick={() => setZeigeNeu((v) => !v)} style={{ ...styles.tab, marginLeft: 'auto' }}>✍ Zahlung eingeben</button>
         <button onClick={() => setZeigeWk((v) => !v)} style={styles.tab}>🔁 Monatlich</button>
-        <button onClick={() => setZeigeEmpf((v) => !v)} style={styles.tab}>👥 Empfänger ({empf.length})</button>
+        <button onClick={() => setNeuEmpf(true)} style={styles.tab}>+ Empfänger</button>
+        <button onClick={empfAnzeigen} style={styles.tab}>👥 Empfänger ({empf.length}) ↓</button>
       </div>
-
-      {zeigeEmpf && <Empfaenger empf={empf} setEmpf={setEmpf} setError={setError} />}
       {zeigeNeu && (
         <ManuelleZahlung empf={empf} konten={konten} wer={wer} setError={setError}
           onNeu={(row) => { setRows((a) => [row, ...a]); setMeldung({ typ: 'ok', text: `Zahlung an ${row.empfaenger} über Rp ${fmt(row.betrag)} eingetragen.` }); filterSetzen('offen'); }} />
@@ -385,6 +392,26 @@ export default function OffeneZahlungen() {
         damit sie in keinem weiteren Zahllauf mehr auftauchen. Der Morgenlauf gleicht danach den Kontoauszug ab, trägt das Überweisungsdatum ein und setzt die Zeile auf „Erledigt“.
         Wird eine offene Datei aus „Payment“ herausgenommen, gilt der Vorgang als abgebrochen. Klick auf einen gekürzten Text klappt ihn aus.
       </p>
+
+      {/* Zahlungsempfänger: unter den Zahlungen, standardmäßig zugeklappt */}
+      <div ref={empfRef} style={{ marginTop: 18, scrollMarginTop: 12 }}>
+        <button onClick={() => setZeigeEmpf((v) => !v)} style={styles.klappKopf}>
+          <span>{zeigeEmpf ? '▾' : '▸'} 👥 Zahlungsempfänger ({empf.length}{inaktiv ? ` · ${inaktiv} inaktiv` : ''})</span>
+          <span style={{ fontSize: 11.5, fontWeight: 400, color: 'var(--color-muted)' }}>{zeigeEmpf ? 'zuklappen' : 'aufklappen'}</span>
+        </button>
+        {zeigeEmpf && (
+          <Empfaenger empf={empf} setEmpf={setEmpf} setError={setError}
+            sel={empfSel} setSel={setEmpfSel} onNeu={() => setNeuEmpf(true)} />
+        )}
+      </div>
+
+      {neuEmpf && (
+        <NeuerEmpfaenger onClose={() => setNeuEmpf(false)}
+          onAngelegt={(data) => {
+            setEmpf((a) => [...a, data].sort((x, y) => x.name.localeCompare(y.name)));
+            setEmpfSel((alt) => new Set(alt).add(data.id));
+          }} />
+      )}
     </div>
   );
 }
@@ -636,14 +663,23 @@ export function Wiederkehrend({ empf, konten, setError, onAngelegt }) {
 const LEER = { name: '', kopra_name: '', konto_nr: '', bank: 'Mandiri', ft_service: 'IBU', bank_code: '', email: '', belegart: 'nota', fester_betrag: '', notiz: '' };
 const BANKCODES = { BCA: 'CENAIDJA', BNI: 'BNINIDJA', BRI: 'BRINIDJA', 'CIMB Niaga': 'BNIAIDJA' };
 
-function Empfaenger({ empf, setEmpf, setError }) {
+// Eingabefenster für einen neuen Zahlungsempfänger
+function NeuerEmpfaenger({ onClose, onAngelegt }) {
   const [neu, setNeu] = useState(LEER);
-  const [sel, setSel] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
+  const [fehler, setFehler] = useState('');
+  const [fertig, setFertig] = useState(null); // angelegter Empfänger
+  const w = (k) => (ev) => setNeu({ ...neu, [k]: ev.target.value });
+
+  useEffect(() => {
+    const esc = (ev) => { if (ev.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onClose]);
 
   async function anlegen() {
-    if (!neu.name.trim() || !neu.kopra_name.trim() || !neu.konto_nr.trim()) { setError('Name, Kontoinhaber und Kontonummer sind Pflicht.'); return; }
-    setBusy(true);
+    if (!neu.name.trim() || !neu.kopra_name.trim() || !neu.konto_nr.trim()) { setFehler('Name, Kontoinhaber und Kontonummer sind Pflicht.'); return; }
+    setBusy(true); setFehler('');
     const bau = neu.bank !== 'Mandiri';
     const row = {
       ...neu,
@@ -653,10 +689,88 @@ function Empfaenger({ empf, setEmpf, setError }) {
       notiz: neu.notiz.trim() || null,
     };
     const { data, error } = await supabase.from('zahlungsempfaenger').insert(row).select('*').single();
-    if (error) setError(error.message);
-    else { setEmpf((a) => [...a, data].sort((x, y) => x.name.localeCompare(y.name))); setNeu(LEER); setSel((s) => new Set(s).add(data.id)); }
+    if (error) setFehler(error.message);
+    else { onAngelegt(data); setFertig(data); }
     setBusy(false);
   }
+  function kopraListe() {
+    const d = new Date(); const p = (n) => String(n).padStart(2, '0');
+    herunterladen(`Kopra_Empfaengerliste_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.TXT`, empfaengerDatei([fertig], d));
+  }
+
+  return (
+    <div style={styles.overlay} onMouseDown={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
+      <div style={styles.fenster} role="dialog" aria-modal="true" aria-label="Neuer Zahlungsempfänger">
+        <button onClick={onClose} style={styles.x} title="Schließen (Esc)">×</button>
+        <b style={{ fontSize: 15 }}>Neuer Zahlungsempfänger</b>
+        {fertig ? (
+          <div style={{ marginTop: 10, fontSize: 13 }}>
+            <div style={{ color: 'var(--color-success)', fontWeight: 600, marginBottom: 8 }}>✔ {fertig.name} ist angelegt.</div>
+            <div style={{ color: 'var(--color-muted)', fontSize: 12, marginBottom: 12 }}>
+              Damit Kopra Überweisungen an diesen Empfänger annimmt: Kopra-Empfängerliste herunterladen, in Kopra unter Payment Destination List → File Upload hochladen und freigeben.
+              Der Empfänger ist außerdem unten in der Empfängerliste angehakt.
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button onClick={kopraListe} style={styles.btnMain}>⬇ Kopra-Empfängerliste ({fertig.name})</button>
+              <button onClick={() => { setFertig(null); setNeu(LEER); }} style={styles.btnUndo}>Noch einen anlegen</button>
+              <button onClick={onClose} style={styles.btnUndo}>Schließen</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div style={{ fontSize: 11.5, color: 'var(--color-muted)', margin: '2px 0 12px' }}>
+              „Kontoinhaber (Kopra)“ muss genau so geschrieben sein wie bei der Bank.
+            </div>
+            <div style={styles.formGrid}>
+              <label style={styles.feld}>Name (Anzeige) *
+                <input autoFocus value={neu.name} onChange={w('name')} placeholder="z. B. Toko Bangunan" style={styles.inpBreit} />
+              </label>
+              <label style={styles.feld}>Kontoinhaber (Kopra) *
+                <input value={neu.kopra_name} onChange={w('kopra_name')} placeholder="wie bei der Bank" style={styles.inpBreit} />
+              </label>
+              <label style={styles.feld}>Bank
+                <select value={neu.bank} onChange={w('bank')} style={styles.inpBreit}>
+                  {['Mandiri', 'BCA', 'BNI', 'BRI', 'CIMB Niaga', 'andere'].map((b) => <option key={b}>{b}</option>)}
+                </select>
+              </label>
+              {neu.bank === 'andere' ? (
+                <label style={styles.feld}>BIC der Bank
+                  <input value={neu.bank_code} onChange={w('bank_code')} placeholder="z. B. BMRIIDJA" style={styles.inpBreit} />
+                </label>
+              ) : <div />}
+              <label style={styles.feld}>Kontonummer *
+                <input value={neu.konto_nr} onChange={w('konto_nr')} inputMode="numeric" style={styles.inpBreit} />
+              </label>
+              <label style={styles.feld}>Beleg-Art
+                <select value={neu.belegart} onChange={w('belegart')} style={styles.inpBreit}>{['nota', 'kwitansi', 'invoice', 'tagihan'].map((b) => <option key={b}>{b}</option>)}</select>
+              </label>
+              <label style={styles.feld}>Fester Betrag
+                <input value={neu.fester_betrag} onChange={w('fester_betrag')} placeholder="leer lassen, wenn wechselnd" style={styles.inpBreit} />
+              </label>
+              <label style={styles.feld}>E-Mail
+                <input value={neu.email} onChange={w('email')} placeholder="optional" style={styles.inpBreit} />
+              </label>
+              <label style={{ ...styles.feld, gridColumn: '1 / -1' }}>Notiz
+                <input value={neu.notiz} onChange={w('notiz')} placeholder="optional" style={styles.inpBreit} />
+              </label>
+            </div>
+            {fehler && <div style={{ color: 'var(--color-danger)', fontSize: 12.5, marginTop: 10 }}>{fehler}</div>}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+              <button onClick={onClose} style={styles.btnUndo}>Abbrechen</button>
+              <button disabled={busy} onClick={anlegen} style={styles.btnPay}>{busy ? 'Speichert…' : '+ Anlegen'}</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Empfaenger({ empf, setEmpf, setError, sel, setSel, onNeu }) {
+  const [suche, setSuche] = useState('');
+  const [zeigeInaktiv, setZeigeInaktiv] = useState(true);
+  const [offen, setOffen] = useState(() => new Set()); // aufgeklappte Notizen
+
   async function aktivUmschalten(e) {
     const { error } = await supabase.from('zahlungsempfaenger').update({ aktiv: !e.aktiv }).eq('id', e.id);
     if (error) setError(error.message); else setEmpf((a) => a.map((x) => (x.id === e.id ? { ...x, aktiv: !e.aktiv } : x)));
@@ -666,51 +780,81 @@ function Empfaenger({ empf, setEmpf, setError }) {
     const d = new Date(); const p = (n) => String(n).padStart(2, '0');
     herunterladen(`Kopra_Empfaengerliste_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.TXT`, empfaengerDatei(l, d));
   }
-  const w = (k) => (ev) => setNeu({ ...neu, [k]: ev.target.value });
+  const q = suche.trim().toLowerCase();
+  const sichtbar = empf.filter((e) => (zeigeInaktiv || e.aktiv)
+    && (!q || [e.name, e.kopra_name, e.bank, e.notiz].some((v) => (v || '').toLowerCase().includes(q))));
+  const umschalten = (id) => setOffen((alt) => { const n = new Set(alt); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   return (
-    <div style={{ ...styles.box, borderColor: 'var(--color-border)' }}>
-      <b>Zahlungsempfänger</b>
-      <div style={{ fontSize: 11.5, color: 'var(--color-muted)', margin: '2px 0 8px' }}>
-        Neue Empfänger hier anlegen, anhaken und „Kopra-Empfängerliste“ herunterladen. Die Datei in Kopra unter Payment Destination List → File Upload hochladen und freigeben – erst danach nimmt Kopra Überweisungen an diesen Empfänger an.
-        „Kontoinhaber (Kopra)“ muss genau so geschrieben sein wie bei der Bank.
+    <div style={{ ...styles.box, borderColor: 'var(--color-border)', padding: '10px 12px' }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
+        <button onClick={onNeu} style={styles.btnPay}>+ Empfänger</button>
+        <input value={suche} onChange={(ev) => setSuche(ev.target.value)} placeholder="Suchen (Name, Bank, Notiz)" style={{ fontSize: 12.5, width: 220, padding: '5px 8px' }} />
+        <label style={{ fontSize: 12 }}>
+          <input type="checkbox" checked={zeigeInaktiv} onChange={(ev) => setZeigeInaktiv(ev.target.checked)} /> inaktive zeigen
+        </label>
+        <button disabled={!sel.size} onClick={liste} style={{ ...styles.btnMain, marginLeft: 'auto', opacity: sel.size ? 1 : 0.5 }}>⬇ Kopra-Empfängerliste ({sel.size})</button>
       </div>
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ fontSize: 12 }}>
-          <thead><tr><th></th><th>Name</th><th>Kontoinhaber (Kopra)</th><th>Bank</th><th>Konto</th><th>Beleg-Art</th><th>Fester Betrag</th><th>E-Mail</th><th>Notiz</th><th></th></tr></thead>
+      <div style={{ fontSize: 11.5, color: 'var(--color-muted)', margin: '0 0 8px' }}>
+        Für Kopra: neue Empfänger anhaken (☐ links) und „Kopra-Empfängerliste“ herunterladen; die Datei in Kopra unter Payment Destination List → File Upload hochladen und freigeben.
+        Der Schalter neben dem Namen macht einen Empfänger aktiv oder inaktiv (inaktive erscheinen nicht mehr in den Auswahllisten).
+      </div>
+      <div style={styles.empfWrap}>
+        <table style={{ fontSize: 12.5, width: '100%', minWidth: 980, tableLayout: 'fixed' }}>
+          <colgroup>
+            <col style={{ width: 34 }} /><col style={{ width: 250 }} /><col style={{ width: 190 }} /><col style={{ width: 150 }} />
+            <col style={{ width: 130 }} /><col style={{ width: 80 }} /><col style={{ width: 95 }} /><col style={{ width: 160 }} /><col />
+          </colgroup>
+          <thead>
+            <tr>
+              <th style={{ ...styles.stickyL0, zIndex: 3 }} title="Für die Kopra-Empfängerliste anhaken">☐</th>
+              <th style={{ ...styles.stickyL1, zIndex: 3 }}>Name · aktiv</th>
+              <th>Kontoinhaber (Kopra)</th><th>Bank</th><th>Konto</th><th>Beleg-Art</th><th>Fester Betrag</th><th>E-Mail</th><th>Notiz</th>
+            </tr>
+          </thead>
           <tbody>
-            {empf.map((e) => (
-              <tr key={e.id} style={e.aktiv ? undefined : { opacity: 0.45 }}>
-                <td><input type="checkbox" checked={sel.has(e.id)} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(e.id)) n.delete(e.id); else n.add(e.id); return n; })} /></td>
-                <td>{e.name}</td><td>{e.kopra_name}</td>
-                <td>{e.bank}{e.ft_service === 'BAU' ? ` · BI-FAST ${e.bank_code || ''}` : ''}</td>
-                <td>{e.konto_nr}</td><td>{e.belegart}</td><td>{e.fester_betrag ? fmt(e.fester_betrag) : ''}</td>
-                <td>{e.email || ''}</td><td style={{ color: 'var(--color-muted)' }}>{e.notiz || ''}</td>
-                <td><button onClick={() => aktivUmschalten(e)} style={styles.btnIcon}>{e.aktiv ? 'deaktivieren' : 'aktivieren'}</button></td>
+            {sichtbar.map((e) => (
+              <tr key={e.id}>
+                <td style={styles.stickyL0}>
+                  <input type="checkbox" title="Für die Kopra-Empfängerliste" checked={sel.has(e.id)} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(e.id)) n.delete(e.id); else n.add(e.id); return n; })} />
+                </td>
+                <td style={styles.stickyL1}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+                    <span style={{ ...styles.kurz, cursor: 'default', opacity: e.aktiv ? 1 : 0.45, fontWeight: 600 }} title={e.name}>{e.name}</span>
+                    <Schalter an={e.aktiv} onClick={() => aktivUmschalten(e)} />
+                  </div>
+                </td>
+                <td style={{ ...styles.zelle, opacity: e.aktiv ? 1 : 0.45 }}><div style={{ ...styles.kurz, cursor: 'default' }} title={e.kopra_name}>{e.kopra_name}</div></td>
+                <td style={{ ...styles.zelle, opacity: e.aktiv ? 1 : 0.45 }}>{e.bank}{e.ft_service === 'BAU' ? <div style={styles.tagMuted}>BI-FAST {e.bank_code || ''}</div> : ''}</td>
+                <td style={{ ...styles.klein, opacity: e.aktiv ? 1 : 0.45 }}>{e.konto_nr}</td>
+                <td style={{ opacity: e.aktiv ? 1 : 0.45 }}>{e.belegart}</td>
+                <td style={{ textAlign: 'right', opacity: e.aktiv ? 1 : 0.45 }}>{e.fester_betrag ? fmt(e.fester_betrag) : ''}</td>
+                <td style={{ ...styles.zelle, opacity: e.aktiv ? 1 : 0.45 }}><div style={{ ...styles.kurz, cursor: 'default' }} title={e.email || ''}>{e.email || ''}</div></td>
+                <td style={{ ...styles.zelle, color: 'var(--color-muted)', fontSize: 11.5 }}>
+                  {e.notiz && <div onClick={() => umschalten(e.id)} title={offen.has(e.id) ? 'Zuklappen' : e.notiz} style={offen.has(e.id) ? styles.lang : styles.kurz}>{e.notiz}</div>}
+                </td>
               </tr>
             ))}
-            <tr>
-              <td></td>
-              <td><input value={neu.name} onChange={w('name')} placeholder="Anzeigename" style={styles.inp} /></td>
-              <td><input value={neu.kopra_name} onChange={w('kopra_name')} placeholder="wie bei der Bank" style={styles.inp} /></td>
-              <td>
-                <select value={neu.bank} onChange={w('bank')} style={styles.inp}>
-                  {['Mandiri', 'BCA', 'BNI', 'BRI', 'CIMB Niaga', 'andere'].map((b) => <option key={b}>{b}</option>)}
-                </select>
-                {neu.bank === 'andere' && <input value={neu.bank_code} onChange={w('bank_code')} placeholder="BIC, z. B. BMRIIDJA" style={{ ...styles.inp, marginTop: 3 }} />}
-              </td>
-              <td><input value={neu.konto_nr} onChange={w('konto_nr')} placeholder="Kontonummer" style={styles.inp} /></td>
-              <td><select value={neu.belegart} onChange={w('belegart')} style={styles.inp}>{['nota', 'kwitansi', 'invoice', 'tagihan'].map((b) => <option key={b}>{b}</option>)}</select></td>
-              <td><input value={neu.fester_betrag} onChange={w('fester_betrag')} placeholder="leer" style={{ ...styles.inp, width: 90 }} /></td>
-              <td><input value={neu.email} onChange={w('email')} placeholder="optional" style={styles.inp} /></td>
-              <td><input value={neu.notiz} onChange={w('notiz')} placeholder="optional" style={styles.inp} /></td>
-              <td><button disabled={busy} onClick={anlegen} style={styles.btnPay}>+ Anlegen</button></td>
-            </tr>
+            {sichtbar.length === 0 && (
+              <tr><td colSpan={9} style={{ textAlign: 'center', color: 'var(--color-muted)' }}>Kein Empfänger gefunden.</td></tr>
+            )}
           </tbody>
         </table>
       </div>
-      <button disabled={!sel.size} onClick={liste} style={{ ...styles.btnMain, marginTop: 8 }}>⬇ Kopra-Empfängerliste ({sel.size})</button>
     </div>
+  );
+}
+
+// Kleiner Ein/Aus-Schalter (aktiv / inaktiv)
+function Schalter({ an, onClick }) {
+  return (
+    <button onClick={onClick} title={an ? 'Aktiv – klicken zum Deaktivieren' : 'Inaktiv – klicken zum Aktivieren'}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: 'none', background: 'none', cursor: 'pointer', padding: 0, flexShrink: 0 }}>
+      <span style={{ position: 'relative', width: 30, height: 16, borderRadius: 8, background: an ? 'var(--color-success)' : '#C5CCD4', transition: 'background .15s' }}>
+        <span style={{ position: 'absolute', top: 2, left: an ? 16 : 2, width: 12, height: 12, borderRadius: '50%', background: 'white', transition: 'left .15s' }} />
+      </span>
+      <span style={{ fontSize: 10.5, color: an ? 'var(--color-success)' : 'var(--color-muted)', width: 34, textAlign: 'left' }}>{an ? 'aktiv' : 'inaktiv'}</span>
+    </button>
   );
 }
 
@@ -738,4 +882,12 @@ const styles = {
   btnIcon: { padding: '3px 8px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'white', fontSize: 12, cursor: 'pointer' },
   kurz: { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', cursor: 'pointer', wordBreak: 'break-word' },
   lang: { cursor: 'pointer', whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+  klappKopf: { width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-surface)', boxShadow: 'var(--shadow)', fontSize: 14, fontWeight: 600, color: 'var(--color-primary)', cursor: 'pointer', marginBottom: 10 },
+  empfWrap: { overflow: 'auto', maxHeight: '65vh', border: '1px solid var(--color-border)', borderRadius: 6 },
+  stickyL0: { position: 'sticky', left: 0, background: 'var(--color-surface)', zIndex: 1 },
+  stickyL1: { position: 'sticky', left: 34, background: 'var(--color-surface)', zIndex: 1, boxShadow: '2px 0 0 var(--color-border)' },
+  overlay: { position: 'fixed', inset: 0, background: 'rgba(15,30,45,0.45)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '8vh 16px', zIndex: 50, overflowY: 'auto' },
+  fenster: { position: 'relative', background: 'white', borderRadius: 10, boxShadow: '0 10px 40px rgba(0,0,0,0.25)', padding: '18px 22px', width: 'min(620px, 100%)' },
+  formGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 },
+  inpBreit: { fontSize: 13, width: '100%', padding: '6px 8px', boxSizing: 'border-box' },
 };
