@@ -204,6 +204,37 @@ export default function OffeneZahlungen() {
     setBusy(false);
   }
 
+  // ---------- Stornieren (z. B. doppelter Beleg) und wieder öffnen ----------
+  async function stornieren(r) {
+    if (r.status !== 'offen') return;
+    let frage = `Diese offene Zahlung stornieren?\n\n${r.empfaenger || ''} · Rp ${fmt(zahlbetragVon(r, empfById.get(r.empfaenger_id)))} · Eingang ${formatDatum(r.eingang)}\n\n`
+      + 'Sie wird nicht bezahlt und nicht gebucht und steht danach unter „✖ Abgebrochen“.';
+    if (r.zahllauf_id) frage += '\n\nAchtung: Sie steckt schon in einer Kopra-Datei. Wurde die Datei schon in Kopra hochgeladen, dort die Überweisung ebenfalls herausnehmen.';
+    if (!window.confirm(frage)) return;
+    setBusy(true); setMeldung(null);
+    const vermerk = `Storniert in der App am ${new Date().toLocaleDateString('de-DE')}${wer ? ` von ${wer}` : ''}.`;
+    const patch = { status: 'abgebrochen', hinweis: r.hinweis ? `${r.hinweis} · ${vermerk}` : vermerk };
+    const { data, error } = await supabase.from('offene_zahlungen').update(patch).eq('id', r.id).eq('status', 'offen').select('id');
+    if (error) setError(error.message);
+    else if (!data?.length) setMeldung({ typ: 'warnung', text: 'Nicht storniert: Die Zahlung ist nicht mehr offen. Bitte Seite neu laden.' });
+    else {
+      patchLokal([r.id], patch); setEditId(null);
+      setSel((alt) => { const n = new Set(alt); n.delete(r.id); return n; });
+      setMeldung({ typ: 'ok', text: `Storniert: ${r.empfaenger || 'Zahlung'} über Rp ${fmt(r.betrag)}. Rückgängig unter „✖ Abgebrochen“ mit ↺.` });
+    }
+    setBusy(false);
+  }
+  async function wiederOeffnen(r) {
+    if (r.status !== 'abgebrochen') return;
+    if (!window.confirm(`Diese Zahlung wieder auf „offen“ setzen?\n\n${r.empfaenger || ''} · Rp ${fmt(r.betrag)}${r.drive_file_id ? '\n\nHinweis: Liegt der Beleg nicht mehr im Drive-Ordner „Payment“, bricht der Morgenlauf sie wieder ab.' : ''}`)) return;
+    setBusy(true); setMeldung(null);
+    const vermerk = `Wieder geöffnet am ${new Date().toLocaleDateString('de-DE')}${wer ? ` von ${wer}` : ''}.`;
+    const patch = { status: 'offen', hinweis: r.hinweis ? `${r.hinweis} · ${vermerk}` : vermerk };
+    const { error } = await supabase.from('offene_zahlungen').update(patch).eq('id', r.id).eq('status', 'abgebrochen');
+    if (error) setError(error.message); else { patchLokal([r.id], patch); setMeldung({ typ: 'ok', text: 'Zahlung wieder auf offen gesetzt.' }); }
+    setBusy(false);
+  }
+
   if (loading) return <div>Lade offene Zahlungen…</div>;
 
   const driveBereit = !!(einst.drive_skript_url && einst.drive_skript_token);
@@ -337,7 +368,13 @@ export default function OffeneZahlungen() {
                   <td style={styles.klein}>{r.ueberweisung_datum ? formatDatum(r.ueberweisung_datum) : '—'}</td>
                   <td style={styles.stickyTd}>
                     {r.status !== 'abgebrochen' && r.status !== 'erledigt' && (
-                      <button onClick={() => (editId === r.id ? setEditId(null) : bearbeiten(r))} style={styles.btnIcon} title="Bearbeiten: Empfänger, Konto, Betrag, Hinweis">✎</button>
+                      <button onClick={() => (editId === r.id ? setEditId(null) : bearbeiten(r))} style={styles.btnIcon} title="Bearbeiten: Empfänger, Konto, Betrag, Hinweis, Stornieren">✎</button>
+                    )}
+                    {r.status === 'offen' && (
+                      <button disabled={busy} onClick={() => stornieren(r)} style={{ ...styles.btnIcon, marginLeft: 4, color: 'var(--color-danger)' }} title="Stornieren (z. B. doppelter Beleg)">✖</button>
+                    )}
+                    {r.status === 'abgebrochen' && (
+                      <button disabled={busy} onClick={() => wiederOeffnen(r)} style={styles.btnIcon} title="Wieder auf offen setzen">↺</button>
                     )}
                   </td>
                 </tr>,
@@ -372,6 +409,12 @@ export default function OffeneZahlungen() {
                         <div style={{ marginTop: 16 }}>
                           <button disabled={busy} onClick={() => speichern(r)} style={styles.btnPay}>Speichern</button>{' '}
                           <button onClick={() => setEditId(null)} style={styles.btnUndo}>Abbrechen</button>
+                          {r.status === 'offen' && (
+                            <div style={{ marginTop: 10 }}>
+                              <button disabled={busy} onClick={() => stornieren(r)} style={{ ...styles.btnUndo, color: 'var(--color-danger)', borderColor: 'var(--color-danger)' }}
+                                title="Zahlung wird nicht bezahlt und nicht gebucht (z. B. doppelter Beleg)">✖ Zahlung stornieren</button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -390,7 +433,7 @@ export default function OffeneZahlungen() {
         vorgestreckte Belege gehen gesammelt an Rainer) → Datei in Kopra unter Transfer → File Upload hochladen (Transaction Type „Detailed“) und freigeben →
         dieselben Zeilen anhaken → „Als bezahlt markieren“. Die Belege werden dabei sofort von „Payment“ nach „Bank“ verschoben (🏦),
         damit sie in keinem weiteren Zahllauf mehr auftauchen. Der Morgenlauf gleicht danach den Kontoauszug ab, trägt das Überweisungsdatum ein und setzt die Zeile auf „Erledigt“.
-        Wird eine offene Datei aus „Payment“ herausgenommen, gilt der Vorgang als abgebrochen. Klick auf einen gekürzten Text klappt ihn aus.
+        Doppelte oder falsche Einträge mit ✖ (oder ✎ → „Zahlung stornieren“) stornieren; sie stehen dann unter „Abgebrochen“ und lassen sich dort mit ↺ wieder öffnen. Wird eine offene Datei aus „Payment“ herausgenommen, gilt der Vorgang ebenfalls als abgebrochen. Klick auf einen gekürzten Text klappt ihn aus.
       </p>
 
       {/* Zahlungsempfänger: unter den Zahlungen, standardmäßig zugeklappt */}
